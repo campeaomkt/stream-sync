@@ -580,7 +580,7 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                 <SectionCard title="Dispositivos de áudio globais">
                   <FieldRow
                     label="Áudio do desktop"
-                    hint="Habilitado para mixar o som do PC/abas no barramento da Câmera Virtual A/V."
+                    hint="Para apps externos (ex: timbres/VST), clique em Capturar agora → escolha Tela inteira e marque 'Compartilhar áudio do sistema' — ou selecione Mixagem Estéreo / CABLE Output na lista."
                   >
                     <div className="flex gap-1.5">
                       <select
@@ -589,12 +589,17 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                         className={inputCls}
                       >
                         <option value="disabled">Desativado</option>
-                        <option value="default">Padrão (Habilitado)</option>
-                        {audioOutputDevices
+                        <option value="default">Captura de áudio do sistema (Tela inteira)</option>
+                        {audioInputDevices
                           .filter((d) => d.deviceId !== 'default')
                           .map((d) => (
                             <option key={d.deviceId} value={d.deviceId}>
-                              {d.label || `Saída ${d.deviceId.slice(0, 6)}`}
+                              {d.label || `Entrada ${d.deviceId.slice(0, 6)}`}
+                              {isLikelyVirtualCable(d.label) ||
+                              d.label.toLowerCase().includes('mixagem') ||
+                              d.label.toLowerCase().includes('stereo mix')
+                                ? ' (Loopback)'
+                                : ''}
                             </option>
                           ))}
                       </select>
@@ -615,12 +620,12 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                       className={inputCls}
                     >
                       <option value="disabled">Desativado</option>
-                      <option value="default">Padrão</option>
-                      {audioOutputDevices
+                      <option value="default">Captura de áudio do sistema</option>
+                      {audioInputDevices
                         .filter((d) => d.deviceId !== 'default')
                         .map((d) => (
                           <option key={d.deviceId} value={d.deviceId}>
-                            {d.label || `Saída ${d.deviceId.slice(0, 6)}`}
+                            {d.label || `Entrada ${d.deviceId.slice(0, 6)}`}
                           </option>
                         ))}
                     </select>
@@ -893,6 +898,7 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                 <div className="space-y-2.5">
                   {[
                     { key: 'sourceSelected' as const, label: 'Borda da fonte (ao selecionar)' },
+                    { key: 'sourceCrop' as const, label: 'Borda da fonte (ao recortar)' },
                     { key: 'sourceHover' as const, label: 'Borda da fonte (ao passar o mouse)' },
                     { key: 'meterLow' as const, label: 'Faixa de volume (-60 até -20 dB)' },
                     { key: 'meterMid' as const, label: 'Faixa de volume (-20 até -9 dB)' },

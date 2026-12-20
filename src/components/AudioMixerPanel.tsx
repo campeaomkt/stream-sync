@@ -177,16 +177,19 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                       Ativar
                     </button>
                   )}
-                  {ch.kind === 'desktop_audio' && !isConnected && (
-                    <button
-                      type="button"
-                      onClick={() => onConnectDesktopChannel(ch)}
-                      title="Capturar áudio do desktop / guia"
-                      className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2563eb]/20 hover:bg-[#2563eb]/40 text-[#93c5fd] text-[9.5px] font-medium transition-colors"
-                    >
-                      Capturar
-                    </button>
-                  )}
+                  {ch.kind === 'desktop_audio' &&
+                    (!isConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => onConnectDesktopChannel(ch)}
+                        title="Capturar áudio do desktop / app de timbres"
+                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2563eb]/20 hover:bg-[#2563eb]/40 text-[#93c5fd] text-[9.5px] font-medium transition-colors"
+                      >
+                        Capturar
+                      </button>
+                    ) : (
+                      <span className="text-[9.5px] font-medium text-[#4ade80]">Ativo</span>
+                    ))}
                 </div>
 
                 <div className="flex-1 flex items-center justify-center gap-3 min-h-[76px] py-0.5">

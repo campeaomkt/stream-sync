@@ -299,36 +299,50 @@ export function renderSceneToContext(
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, source.transform.opacity));
 
-    if (source.transform.flipX) {
-      ctx.translate(x + w, y);
-      ctx.scale(-1, 1);
-      ctx.translate(-x, -y);
-    }
-
+    // Clip to the final visible (cropped) viewport box
     drawRoundedRect(ctx, x, y, w, h, radius);
     ctx.clip();
+
+    // Compute uncropped virtual frame so crop hides edges without stretching
+    const crop = source.transform.crop;
+    const cL = Math.max(0, Math.min(0.9, crop?.left ?? 0));
+    const cR = Math.max(0, Math.min(0.9, crop?.right ?? 0));
+    const cT = Math.max(0, Math.min(0.9, crop?.top ?? 0));
+    const cB = Math.max(0, Math.min(0.9, crop?.bottom ?? 0));
+    const visW = Math.max(0.05, 1 - cL - cR);
+    const visH = Math.max(0.05, 1 - cT - cB);
+    const drawW = w / visW;
+    const drawH = h / visH;
+    const drawX = x - drawW * cL;
+    const drawY = y - drawH * cT;
+
+    if (source.transform.flipX) {
+      ctx.translate(drawX + drawW, drawY);
+      ctx.scale(-1, 1);
+      ctx.translate(-drawX, -drawY);
+    }
 
     switch (source.kind) {
       case 'color': {
         const c1 = source.colorConfig?.color ?? '#0e1420';
         const c2 = source.colorConfig?.gradientTo;
         if (c2) {
-          const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+          const grad = ctx.createLinearGradient(drawX, drawY, drawX + drawW, drawY + drawH);
           grad.addColorStop(0, c1);
           grad.addColorStop(1, c2);
           ctx.fillStyle = grad;
         } else {
           ctx.fillStyle = c1;
         }
-        ctx.fillRect(x, y, w, h);
+        ctx.fillRect(drawX, drawY, drawW, drawH);
         break;
       }
 
       case 'webcam': {
         const vid = assets.videos.get(source.id);
-        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, false);
+        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, drawX, drawY, drawW, drawH, false);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Abra Propriedades para escolher a câmera');
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Abra Propriedades para escolher a câmera');
         }
         break;
       }
@@ -338,7 +352,7 @@ export function renderSceneToContext(
       case 'game':
       case 'screen': {
         const vid = assets.videos.get(source.id);
-        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, true);
+        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, drawX, drawY, drawW, drawH, true);
         if (!drew) {
           const hint =
             source.kind === 'monitor'
@@ -348,25 +362,25 @@ export function renderSceneToContext(
               : source.kind === 'game'
               ? 'Clique em Capturar Jogo para selecionar janela/tela'
               : 'Clique em Compartilhar Tela (com áudio opcional)';
-          drawPlaceholder(ctx, x, y, w, h, source.name, hint);
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, hint);
         }
         break;
       }
 
       case 'video': {
         const vid = assets.videos.get(source.id);
-        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, true);
+        const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, drawX, drawY, drawW, drawH, true);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Carregue um arquivo de vídeo em Propriedades');
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Carregue um arquivo de vídeo em Propriedades');
         }
         break;
       }
 
       case 'image': {
         const img = assets.images.get(source.id);
-        const drew = img && img.complete && img.naturalWidth > 0 && drawCoverMedia(ctx, img, x, y, w, h, false);
+        const drew = img && img.complete && img.naturalWidth > 0 && drawCoverMedia(ctx, img, drawX, drawY, drawW, drawH, false);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Selecione uma imagem em Propriedades');
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Selecione uma imagem em Propriedades');
         }
         break;
       }
@@ -379,11 +393,11 @@ export function renderSceneToContext(
             ? Math.floor(nowMs / Math.max(1000, cfg.intervalSec * 1000)) % slides.length
             : cfg.currentIndex % slides.length;
           const img = slides[idx];
-          if (!img || !drawCoverMedia(ctx, img, x, y, w, h, true)) {
-            drawPlaceholder(ctx, x, y, w, h, source.name, 'Carregando slide...');
+          if (!img || !drawCoverMedia(ctx, img, drawX, drawY, drawW, drawH, true)) {
+            drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Carregando slide...');
           }
         } else {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Adicione múltiplas imagens em Propriedades');
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Adicione múltiplas imagens em Propriedades');
         }
         break;
       }
@@ -392,8 +406,8 @@ export function renderSceneToContext(
         const target = allScenes.find((sc) => sc.id === source.refSceneId);
         if (target && !nextVisited.has(target.id)) {
           const off = document.createElement('canvas');
-          off.width = Math.max(2, Math.round(w));
-          off.height = Math.max(2, Math.round(h));
+          off.width = Math.max(2, Math.round(drawW));
+          off.height = Math.max(2, Math.round(drawH));
           const offCtx = off.getContext('2d');
           if (offCtx) {
             renderSceneToContext(
@@ -408,10 +422,10 @@ export function renderSceneToContext(
               nextVisited,
               nowMs
             );
-            ctx.drawImage(off, x, y, w, h);
+            ctx.drawImage(off, drawX, drawY, drawW, drawH);
           }
         } else {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Escolha uma cena em Propriedades');
+          drawPlaceholder(ctx, drawX, drawY, drawW, drawH, source.name, 'Escolha uma cena em Propriedades');
         }
         break;
       }
@@ -423,13 +437,13 @@ export function renderSceneToContext(
           bgColor: '#0f172a',
         };
         ctx.fillStyle = bcfg.bgColor || '#0f172a';
-        ctx.fillRect(x, y, w, h);
+        ctx.fillRect(drawX, drawY, drawW, drawH);
         drawPlaceholder(
           ctx,
-          x,
-          y,
-          w,
-          h,
+          drawX,
+          drawY,
+          drawW,
+          drawH,
           bcfg.label || source.name,
           bcfg.url ? `URL configurada: ${bcfg.url}` : 'Defina uma URL ou capture a guia do navegador'
         );
@@ -437,12 +451,12 @@ export function renderSceneToContext(
       }
 
       case 'virtual_keyboard': {
-        drawVirtualKeyboard(ctx, source, x, y, w, h, pressedKeys, recentKeys);
+        drawVirtualKeyboard(ctx, source, drawX, drawY, drawW, drawH, pressedKeys, recentKeys);
         break;
       }
 
       case 'text': {
-        drawTextOverlay(ctx, source, x, y, w, h);
+        drawTextOverlay(ctx, source, drawX, drawY, drawW, drawH);
         break;
       }
 

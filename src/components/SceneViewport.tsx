@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   MonitorUp,
@@ -8,6 +8,7 @@ import {
   ArrowRightLeft,
   PictureInPicture2,
   Maximize2,
+  Crop,
   Radio,
 } from 'lucide-react';
 import {
@@ -15,6 +16,7 @@ import {
   Scene,
   SceneSource,
   SceneTransform,
+  SourceCrop,
 } from '../types/studio';
 
 interface SceneViewportProps {
@@ -43,12 +45,16 @@ interface SceneViewportProps {
   onOpenPip: () => void;
 }
 
+type HandleDir = 'move' | 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
+
 type DragState = {
-  mode: 'move' | 'resize';
+  handle: HandleDir;
+  cropMode: boolean;
   sourceId: string;
   startX: number;
   startY: number;
   orig: SceneTransform;
+  origCrop: SourceCrop;
   rectW: number;
   rectH: number;
 };
@@ -56,6 +62,22 @@ type DragState = {
 function isCaptureKind(kind: SceneSource['kind']) {
   return kind === 'monitor' || kind === 'window' || kind === 'game' || kind === 'screen';
 }
+
+function hasActiveCrop(crop?: SourceCrop): boolean {
+  if (!crop) return false;
+  return crop.left > 0.002 || crop.right > 0.002 || crop.top > 0.002 || crop.bottom > 0.002;
+}
+
+const HANDLES: Array<{ dir: Exclude<HandleDir, 'move'>; className: string; cursor: string }> = [
+  { dir: 'nw', className: '-left-1.5 -top-1.5', cursor: 'nwse-resize' },
+  { dir: 'n', className: 'left-1/2 -translate-x-1/2 -top-1.5', cursor: 'ns-resize' },
+  { dir: 'ne', className: '-right-1.5 -top-1.5', cursor: 'nesw-resize' },
+  { dir: 'e', className: '-right-1.5 top-1/2 -translate-y-1/2', cursor: 'ew-resize' },
+  { dir: 'se', className: '-right-1.5 -bottom-1.5', cursor: 'nwse-resize' },
+  { dir: 's', className: 'left-1/2 -translate-x-1/2 -bottom-1.5', cursor: 'ns-resize' },
+  { dir: 'sw', className: '-left-1.5 -bottom-1.5', cursor: 'nesw-resize' },
+  { dir: 'w', className: '-left-1.5 top-1/2 -translate-y-1/2', cursor: 'ew-resize' },
+];
 
 export const SceneViewport: React.FC<SceneViewportProps> = ({
   programCanvasRef,
@@ -85,22 +107,56 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   const editableScene = studioMode ? previewScene : activeScene;
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [altHeld, setAltHeld] = useState(false);
 
-  const selectionBorderColor = accessibility.enabled
+  // Track Alt key globally so the OBS green crop border lights up immediately
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltHeld(false);
+    };
+    const onBlur = () => setAltHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const cropModeVisual = altHeld || Boolean(dragState?.cropMode);
+  const selectionBorderColor = cropModeVisual
+    ? accessibility.enabled
+      ? accessibility.sourceCrop
+      : '#00ff00'
+    : accessibility.enabled
     ? accessibility.sourceSelected
     : '#3b82f6';
 
-  const handlePointerDown = (e: React.PointerEvent, mode: 'move' | 'resize') => {
+  const handlePointerDown = (e: React.PointerEvent, handle: HandleDir) => {
     if (!selectedSource || selectedSource.locked || !overlayRef.current) return;
     e.stopPropagation();
     const rect = overlayRef.current.getBoundingClientRect();
+    const isCrop = handle !== 'move' && (e.altKey || altHeld);
+    const origCrop: SourceCrop = {
+      left: selectedSource.transform.crop?.left ?? 0,
+      right: selectedSource.transform.crop?.right ?? 0,
+      top: selectedSource.transform.crop?.top ?? 0,
+      bottom: selectedSource.transform.crop?.bottom ?? 0,
+    };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setDragState({
-      mode,
+      handle,
+      cropMode: isCrop,
       sourceId: selectedSource.id,
       startX: e.clientX,
       startY: e.clientY,
       orig: { ...selectedSource.transform },
+      origCrop,
       rectW: rect.width,
       rectH: rect.height,
     });
@@ -110,22 +166,24 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     if (!dragState) return;
     const dx = (e.clientX - dragState.startX) / Math.max(1, dragState.rectW);
     const dy = (e.clientY - dragState.startY) / Math.max(1, dragState.rectH);
+    const h = dragState.handle;
+    const orig = dragState.orig;
 
-    if (dragState.mode === 'move') {
-      let nextX = Math.max(-0.5, Math.min(0.95, dragState.orig.x + dx));
-      let nextY = Math.max(-0.5, Math.min(0.95, dragState.orig.y + dy));
+    if (h === 'move') {
+      let nextX = Math.max(-0.5, Math.min(0.95, orig.x + dx));
+      let nextY = Math.max(-0.5, Math.min(0.95, orig.y + dy));
 
       if (snapEnabled) {
         const threshX = snapSensitivityPx / Math.max(100, dragState.rectW);
         const threshY = snapSensitivityPx / Math.max(100, dragState.rectH);
-        const w = dragState.orig.w;
-        const h = dragState.orig.h;
+        const w = orig.w;
+        const height = orig.h;
 
         if (snapToScreenEdges) {
           if (Math.abs(nextX) < threshX) nextX = 0;
           if (Math.abs(nextY) < threshY) nextY = 0;
           if (Math.abs(nextX + w - 1) < threshX) nextX = 1 - w;
-          if (Math.abs(nextY + h - 1) < threshY) nextY = 1 - h;
+          if (Math.abs(nextY + height - 1) < threshY) nextY = 1 - height;
         }
         if (snapToOtherSources) {
           for (const other of editableScene.sources) {
@@ -137,25 +195,112 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
             if (Math.abs(nextX - (ox + ow)) < threshX) nextX = ox + ow;
             if (Math.abs(nextX + w - ox) < threshX) nextX = ox - w;
             if (Math.abs(nextY - (oy + oh)) < threshY) nextY = oy + oh;
-            if (Math.abs(nextY + h - oy) < threshY) nextY = oy - h;
+            if (Math.abs(nextY + height - oy) < threshY) nextY = oy - height;
           }
         }
       }
 
       onUpdateSourceTransform(editableScene.id, dragState.sourceId, {
-        ...dragState.orig,
+        ...orig,
         x: nextX,
         y: nextY,
       });
-    } else {
-      const nextW = Math.max(0.08, Math.min(1.5, dragState.orig.w + dx));
-      const nextH = Math.max(0.06, Math.min(1.5, dragState.orig.h + dy));
+      return;
+    }
+
+    // OBS-style ALT + DRAG NON-DESTRUCTIVE CROP
+    if (dragState.cropMode || e.altKey) {
+      const oc = dragState.origCrop;
+      const visW = Math.max(0.05, 1 - oc.left - oc.right);
+      const visH = Math.max(0.05, 1 - oc.top - oc.bottom);
+      const fullW = orig.w / visW;
+      const fullH = orig.h / visH;
+
+      let nextX = orig.x;
+      let nextY = orig.y;
+      let nextW = orig.w;
+      let nextH = orig.h;
+      let cL = oc.left;
+      let cR = oc.right;
+      let cT = oc.top;
+      let cB = oc.bottom;
+
+      if (h.includes('w')) {
+        const rawDelta = dx / fullW;
+        const maxCrop = 0.92 - cR;
+        const nextCL = Math.max(0, Math.min(maxCrop, oc.left + rawDelta));
+        const appliedDelta = (nextCL - oc.left) * fullW;
+        cL = nextCL;
+        nextX = orig.x + appliedDelta;
+        nextW = Math.max(0.05, orig.w - appliedDelta);
+      }
+      if (h.includes('e')) {
+        const rawDelta = -dx / fullW;
+        const maxCrop = 0.92 - cL;
+        const nextCR = Math.max(0, Math.min(maxCrop, oc.right + rawDelta));
+        const appliedDelta = (nextCR - oc.right) * fullW;
+        cR = nextCR;
+        nextW = Math.max(0.05, orig.w - appliedDelta);
+      }
+      if (h.includes('n')) {
+        const rawDelta = dy / fullH;
+        const maxCrop = 0.92 - cB;
+        const nextCT = Math.max(0, Math.min(maxCrop, oc.top + rawDelta));
+        const appliedDelta = (nextCT - oc.top) * fullH;
+        cT = nextCT;
+        nextY = orig.y + appliedDelta;
+        nextH = Math.max(0.05, orig.h - appliedDelta);
+      }
+      if (h.includes('s')) {
+        const rawDelta = -dy / fullH;
+        const maxCrop = 0.92 - cT;
+        const nextCB = Math.max(0, Math.min(maxCrop, oc.bottom + rawDelta));
+        const appliedDelta = (nextCB - oc.bottom) * fullH;
+        cB = nextCB;
+        nextH = Math.max(0.05, orig.h - appliedDelta);
+      }
+
       onUpdateSourceTransform(editableScene.id, dragState.sourceId, {
-        ...dragState.orig,
+        ...orig,
+        x: nextX,
+        y: nextY,
         w: nextW,
         h: nextH,
+        crop: { left: cL, right: cR, top: cT, bottom: cB },
       });
+      return;
     }
+
+    // Standard Resize (no Alt)
+    let nextX = orig.x;
+    let nextY = orig.y;
+    let nextW = orig.w;
+    let nextH = orig.h;
+
+    if (h.includes('e')) {
+      nextW = Math.max(0.06, Math.min(1.8, orig.w + dx));
+    }
+    if (h.includes('s')) {
+      nextH = Math.max(0.06, Math.min(1.8, orig.h + dy));
+    }
+    if (h.includes('w')) {
+      const wCandidate = Math.max(0.06, orig.w - dx);
+      nextX = orig.x + (orig.w - wCandidate);
+      nextW = wCandidate;
+    }
+    if (h.includes('n')) {
+      const hCandidate = Math.max(0.06, orig.h - dy);
+      nextY = orig.y + (orig.h - hCandidate);
+      nextH = hCandidate;
+    }
+
+    onUpdateSourceTransform(editableScene.id, dragState.sourceId, {
+      ...orig,
+      x: nextX,
+      y: nextY,
+      w: nextW,
+      h: nextH,
+    });
   };
 
   const handlePointerUp = () => {
@@ -179,6 +324,26 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     selectedSource.kind !== 'desktop_audio' &&
     selectedSource.kind !== 'app_audio';
 
+  const selectedIsCropped = hasActiveCrop(selectedSource?.transform.crop);
+
+  const handleResetCrop = () => {
+    if (!selectedSource) return;
+    const oc = selectedSource.transform.crop;
+    if (!oc) return;
+    const visW = Math.max(0.05, 1 - oc.left - oc.right);
+    const visH = Math.max(0.05, 1 - oc.top - oc.bottom);
+    const fullW = selectedSource.transform.w / visW;
+    const fullH = selectedSource.transform.h / visH;
+    onUpdateSourceTransform(editableScene.id, selectedSource.id, {
+      ...selectedSource.transform,
+      x: Math.max(-0.2, Math.min(0.8, selectedSource.transform.x - fullW * oc.left)),
+      y: Math.max(-0.2, Math.min(0.8, selectedSource.transform.y - fullH * oc.top)),
+      w: Math.min(1.2, fullW),
+      h: Math.min(1.2, fullH),
+      crop: { left: 0, right: 0, top: 0, bottom: 0 },
+    });
+  };
+
   const handleResetTransform = () => {
     if (!selectedSource) return;
     onUpdateSourceTransform(editableScene.id, selectedSource.id, {
@@ -188,6 +353,62 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
       w: 1,
       h: 1,
     });
+  };
+
+  const renderSelectionBox = () => {
+    if (!canDragSelected || !selectedSource) return null;
+    const crop = selectedSource.transform.crop;
+    return (
+      <div
+        onPointerDown={(e) => handlePointerDown(e, 'move')}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        style={{
+          left: `${selectedSource.transform.x * 100}%`,
+          top: `${selectedSource.transform.y * 100}%`,
+          width: `${selectedSource.transform.w * 100}%`,
+          height: `${selectedSource.transform.h * 100}%`,
+          borderColor: selectionBorderColor,
+          borderStyle: cropModeVisual ? 'dashed' : 'solid',
+        }}
+        className="absolute border-2 cursor-move select-none"
+      >
+        <span
+          style={{
+            backgroundColor: selectionBorderColor,
+            color: cropModeVisual ? '#051405' : '#ffffff',
+          }}
+          className="absolute -top-5 left-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-t whitespace-nowrap"
+        >
+          {cropModeVisual ? `Recorte (Alt) · ${selectedSource.name}` : selectedSource.name}
+        </span>
+
+        {/* 8 handles (4 corners + 4 edges) for resizing or Alt+drag cropping */}
+        {HANDLES.map((hd) => (
+          <div
+            key={hd.dir}
+            onPointerDown={(e) => handlePointerDown(e, hd.dir)}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            style={{
+              backgroundColor: selectionBorderColor,
+              cursor: hd.cursor,
+            }}
+            title={
+              cropModeVisual
+                ? 'Arraste para recortar esta borda'
+                : 'Arraste para redimensionar (segure Alt para recortar)'
+            }
+            className={`absolute w-3 h-3 border border-white rounded-[2px] ${hd.className}`}
+          />
+        ))}
+
+        {/* Subtle dashed edge indicator showing which sides are currently cropped */}
+        {crop && (crop.left > 0.005 || crop.right > 0.005 || crop.top > 0.005 || crop.bottom > 0.005) && !cropModeVisual && (
+          <div className="pointer-events-none absolute inset-0 border border-[#00ff00]/40 border-dashed" />
+        )}
+      </div>
+    );
   };
 
   return (
@@ -210,27 +431,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                   height={resolutionHeight}
                   className="w-full h-full block object-contain"
                 />
-                {canDragSelected && selectedSource && (
-                  <div
-                    onPointerDown={(e) => handlePointerDown(e, 'move')}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerUp}
-                    style={{
-                      left: `${selectedSource.transform.x * 100}%`,
-                      top: `${selectedSource.transform.y * 100}%`,
-                      width: `${selectedSource.transform.w * 100}%`,
-                      height: `${selectedSource.transform.h * 100}%`,
-                      borderColor: selectionBorderColor,
-                    }}
-                    className="absolute border-2 cursor-move"
-                  >
-                    <div
-                      onPointerDown={(e) => handlePointerDown(e, 'resize')}
-                      style={{ backgroundColor: selectionBorderColor }}
-                      className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border border-white rounded-[2px] cursor-nwse-resize"
-                    />
-                  </div>
-                )}
+                {renderSelectionBox()}
               </div>
             </div>
 
@@ -281,34 +482,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                 height={resolutionHeight}
                 className="w-full h-full block"
               />
-              {canDragSelected && selectedSource && (
-                <div
-                  onPointerDown={(e) => handlePointerDown(e, 'move')}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  style={{
-                    left: `${selectedSource.transform.x * 100}%`,
-                    top: `${selectedSource.transform.y * 100}%`,
-                    width: `${selectedSource.transform.w * 100}%`,
-                    height: `${selectedSource.transform.h * 100}%`,
-                    borderColor: selectionBorderColor,
-                  }}
-                  className="absolute border-2 cursor-move"
-                >
-                  <span
-                    style={{ backgroundColor: selectionBorderColor }}
-                    className="absolute -top-5 left-0 text-white text-[10px] font-medium px-1.5 py-0.5 rounded-t whitespace-nowrap"
-                  >
-                    {selectedSource.name}
-                  </span>
-                  <div
-                    onPointerDown={(e) => handlePointerDown(e, 'resize')}
-                    style={{ backgroundColor: selectionBorderColor }}
-                    title="Redimensionar fonte"
-                    className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border border-white rounded-[2px] cursor-nwse-resize"
-                  />
-                </div>
-              )}
+              {renderSelectionBox()}
               {virtualCamActive && (
                 <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 px-2 py-1 rounded bg-[#0b0d10]/85 border border-[#2563eb]/60 text-[11px] font-medium text-[#dbeafe]">
                   <Radio className="w-3 h-3 text-[#3b82f6]" />
@@ -322,7 +496,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
       {/* Selected source toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#12151b] border border-[#232833] rounded-md">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="text-xs text-[#a1a9b8] truncate max-w-[180px]">
             {selectedSource ? selectedSource.name : 'Nenhuma fonte selecionada'}
           </span>
@@ -345,15 +519,32 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                 Filtros
               </button>
               {canDragSelected && (
-                <button
-                  type="button"
-                  onClick={handleResetTransform}
-                  title="Ajustar à tela inteira"
-                  className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[#222834] text-xs text-[#a1a9b8] hover:text-white transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  Ajustar
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleResetTransform}
+                    title="Ajustar à tela inteira"
+                    className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[#222834] text-xs text-[#a1a9b8] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    Ajustar
+                  </button>
+                  {selectedIsCropped ? (
+                    <button
+                      type="button"
+                      onClick={handleResetCrop}
+                      title="Restaurar áreas recortadas"
+                      className="flex items-center gap-1 px-2 py-1 rounded bg-[#132a18] hover:bg-[#193b21] border border-[#22c55e]/50 text-xs text-[#86efac] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Crop className="w-3.5 h-3.5" />
+                      Limpar recorte
+                    </button>
+                  ) : (
+                    <span className="hidden xl:inline text-[11px] text-[#6e7787] whitespace-nowrap">
+                      Segure Alt + arraste bordas para recortar
+                    </span>
+                  )}
+                </>
               )}
             </>
           )}

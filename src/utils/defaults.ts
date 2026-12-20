@@ -115,6 +115,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   accessibility: {
     enabled: false,
     sourceSelected: '#3b82f6',
+    sourceCrop: '#00ff00',
     sourceHover: '#007fff',
     meterLow: '#22c55e',
     meterMid: '#eab308',

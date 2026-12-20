@@ -872,6 +872,71 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
               />
               Espelhar horizontalmente
             </label>
+
+            <div className="space-y-2 pt-2 border-t border-[#232833]">
+              <div className="flex items-center justify-between">
+                <p className="text-[#eef0f4] font-medium">Recorte (Alt + arrastar bordas)</p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate({
+                      transform: {
+                        ...source.transform,
+                        crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                      },
+                    })
+                  }
+                  className="text-[11px] text-[#8491a8] hover:text-white"
+                >
+                  Zerar recorte
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {(
+                  [
+                    { key: 'left', label: 'Esquerda' },
+                    { key: 'right', label: 'Direita' },
+                    { key: 'top', label: 'Topo' },
+                    { key: 'bottom', label: 'Base' },
+                  ] as const
+                ).map((side) => {
+                  const val = Math.round((source.transform.crop?.[side.key] ?? 0) * 100);
+                  return (
+                    <div key={side.key} className="space-y-1">
+                      <div className="flex justify-between text-[#a1a9b8]">
+                        <span>{side.label}</span>
+                        <span className="font-mono tabular">{val}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={45}
+                        step={1}
+                        value={val}
+                        onChange={(e) => {
+                          const prevCrop = source.transform.crop ?? {
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            bottom: 0,
+                          };
+                          onUpdate({
+                            transform: {
+                              ...source.transform,
+                              crop: {
+                                ...prevCrop,
+                                [side.key]: Number(e.target.value) / 100,
+                              },
+                            },
+                          });
+                        }}
+                        className="studio-slider w-full"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 

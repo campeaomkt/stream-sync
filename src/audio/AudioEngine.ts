@@ -106,6 +106,18 @@ export class StreamSyncAudioEngine {
     return this.ctx;
   }
 
+  public async resumeContext(): Promise<AudioContext> {
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Ignore resume failure
+      }
+    }
+    return ctx;
+  }
+
   public getVirtualAudioStream(): MediaStream | null {
     this.ensureContext();
     return this.virtualDest?.stream ?? null;
@@ -189,6 +201,13 @@ export class StreamSyncAudioEngine {
     panner.connect(splitter);
     splitter.connect(analyserL, 0);
     splitter.connect(analyserR, 1);
+
+    // Silent keepalive sink forces Chromium to actively pull audio frames from
+    // getDisplayMedia / desktop loopback streams into the analyser and VU meters
+    const keepalive = ctx.createGain();
+    keepalive.gain.value = 0;
+    splitter.connect(keepalive);
+    keepalive.connect(ctx.destination);
 
     // Routing buses
     if (this.virtualMasterGain) panner.connect(sendVirtual).connect(this.virtualMasterGain);

@@ -25,6 +25,13 @@ export type ActiveTab = 'studio' | 'routing' | 'guide';
 
 export type MixerViewMode = 'vertical' | 'horizontal';
 
+export interface SourceCrop {
+  left: number; // 0..0.9 fraction cropped from left
+  right: number; // 0..0.9 fraction cropped from right
+  top: number; // 0..0.9 fraction cropped from top
+  bottom: number; // 0..0.9 fraction cropped from bottom
+}
+
 export interface SceneTransform {
   x: number; // 0..1 relative to canvas width
   y: number; // 0..1 relative to canvas height
@@ -35,6 +42,7 @@ export interface SceneTransform {
   borderRadius: number; // px on 1280x720 base
   borderWidth: number;
   borderColor: string;
+  crop?: SourceCrop;
 }
 
 export interface TextOverlayConfig {
@@ -157,6 +165,7 @@ export interface HotkeyBindings {
 export interface AccessibilityColors {
   enabled: boolean;
   sourceSelected: string;
+  sourceCrop: string;
   sourceHover: string;
   meterLow: string;
   meterMid: string;

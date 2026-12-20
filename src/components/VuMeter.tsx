@@ -82,11 +82,19 @@ export const VuMeter: React.FC<VuMeterProps> = ({
             key={idx}
             className="relative w-2.5 h-full rounded-[2px] bg-[#0b0e14] border border-[#232833] overflow-hidden"
           >
+            {/* Subtle dark OBS inactive scale background */}
             <div
-              className="absolute bottom-0 left-0 right-0 transition-[height] duration-75"
+              className="absolute inset-0 opacity-20"
               style={{
-                height: `${pct}%`,
-                background: `linear-gradient(to top, ${lowColor} 0%, ${lowColor} 62%, ${midColor} 82%, ${highColor} 98%)`,
+                background: `linear-gradient(to top, ${lowColor} 0%, ${lowColor} 66%, ${midColor} 66%, ${midColor} 85%, ${highColor} 85%, ${highColor} 100%)`,
+              }}
+            />
+            {/* Active signal fill */}
+            <div
+              className="absolute bottom-0 left-0 right-0"
+              style={{
+                height: `${pct > 0 ? Math.max(2, pct) : 0}%`,
+                background: `linear-gradient(to top, ${lowColor} 0%, ${lowColor} 66%, ${midColor} 66%, ${midColor} 85%, ${highColor} 85%, ${highColor} 100%)`,
               }}
             />
             {pctPeak > 2 && (

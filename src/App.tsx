@@ -1049,23 +1049,48 @@ export default function App() {
   );
 
   const attachDesktopAudioToChannel = useCallback(
-    (stream: MediaStream, preferredChannelId?: string) => {
-      if (stream.getAudioTracks().length === 0) return false;
+    async (stream: MediaStream, preferredChannelId?: string, label = 'Áudio do desktop (Sistema)') => {
+      const audioTracks = stream.getAudioTracks();
+      if (audioTracks.length === 0) return false;
+
       const target =
         (preferredChannelId && audioChannels.find((c) => c.id === preferredChannelId)) ||
         audioChannels.find((c) => c.globalSlot === 'desktop1') ||
         audioChannels.find((c) => c.kind === 'desktop_audio');
       if (!target) return false;
 
-      audioEngineRef.current?.attachMediaStream(target, stream);
+      const engine = audioEngineRef.current;
+      if (engine) {
+        await engine.resumeContext();
+        engine.attachMediaStream(target, stream);
+        if (target.sendToMonitor) {
+          await engine.setMonitorPlayback(true);
+        }
+      }
+
       setConnectedChannelIds((prev) => new Set(prev).add(target.id));
       setAudioChannels((prev) =>
         prev.map((c) =>
           c.id === target.id
-            ? { ...c, deviceLabel: 'Áudio capturado do desktop/aba', muted: false }
+            ? {
+                ...c,
+                deviceLabel: audioTracks[0]?.label || label,
+                muted: false,
+              }
             : c
         )
       );
+
+      // Update UI when user stops sharing from the browser bar
+      audioTracks[0]?.addEventListener('ended', () => {
+        audioEngineRef.current?.disconnectChannelSource(target.id);
+        setConnectedChannelIds((prev) => {
+          const next = new Set(prev);
+          next.delete(target.id);
+          return next;
+        });
+      });
+
       return true;
     },
     [audioChannels]
@@ -1078,15 +1103,23 @@ export default function App() {
         return;
       }
       try {
-        const videoConstraints: DisplayMediaStreamOptions['video'] = {
-          frameRate: { ideal: settingsRef.current.fps },
-          ...(surface !== 'any' ? { displaySurface: surface } : {}),
-        } as MediaTrackConstraints;
+        const displayOpts = {
+          video: {
+            frameRate: { ideal: settingsRef.current.fps },
+            ...(surface !== 'any' ? { displaySurface: surface } : {}),
+          },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            suppressLocalAudioPlayback: false,
+          },
+          systemAudio: 'include',
+          monitorTypeSurfaces: 'include',
+          surfaceSwitching: 'include',
+        } as DisplayMediaStreamOptions;
 
-        const stream = await navigator.mediaDevices.getDisplayMedia({
-          video: videoConstraints,
-          audio: true,
-        });
+        const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
 
         activeStreamsRef.current.get(sourceId)?.getTracks().forEach((t) => t.stop());
         activeStreamsRef.current.set(sourceId, stream);
@@ -1099,11 +1132,11 @@ export default function App() {
         mediaAssetsRef.current.videos.set(sourceId, videoEl);
         setConnectedSourceIds((prev) => new Set(prev).add(sourceId));
 
-        const gotAudio = attachDesktopAudioToChannel(stream);
+        const gotAudio = await attachDesktopAudioToChannel(stream);
         showNotice(
           gotAudio
-            ? 'Captura e áudio do desktop conectados ao mixer A/V.'
-            : 'Captura iniciada. Marque "Compartilhar áudio" para enviar som ao mixer.',
+            ? 'Captura e áudio do sistema conectados em qualidade original (sem supressão).'
+            : 'Captura iniciada sem áudio. No seletor, escolha Tela Inteira e marque "Compartilhar áudio do sistema".',
           gotAudio ? 'success' : 'info'
         );
 
@@ -1129,24 +1162,101 @@ export default function App() {
         showNotice('Seu navegador não suporta captura de áudio do desktop.', 'error');
         return;
       }
-      try {
-        const stream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: true,
-        });
-        const gotAudio = attachDesktopAudioToChannel(stream, channelId);
-        // Stop video track immediately if we only wanted desktop audio
-        stream.getVideoTracks().forEach((t) => t.stop());
-        if (gotAudio) {
-          showNotice('Áudio do desktop habilitado e conectado ao mixer A/V!', 'success');
-        } else {
-          showNotice('Nenhum áudio foi compartilhado. Marque "Compartilhar áudio" no navegador.', 'error');
+
+      const target =
+        (channelId && audioChannels.find((c) => c.id === channelId)) ||
+        audioChannels.find((c) => c.globalSlot === 'desktop1') ||
+        audioChannels.find((c) => c.kind === 'desktop_audio');
+
+      // If the user explicitly picked a real input loopback device (e.g. Stereo Mix / CABLE Output),
+      // capture it directly via getUserMedia with zero echo/noise suppression and NO popup!
+      if (target?.deviceId && target.deviceId !== 'default' && target.deviceId !== 'disabled') {
+        try {
+          const engine = audioEngineRef.current!;
+          await engine.resumeContext();
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: { exact: target.deviceId },
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+            video: false,
+          });
+          const key = `desktop_audio_${target.id}`;
+          activeStreamsRef.current.get(key)?.getTracks().forEach((t) => t.stop());
+          activeStreamsRef.current.set(key, stream);
+          const gotAudio = await attachDesktopAudioToChannel(stream, target.id, 'Loopback direto');
+          if (gotAudio) {
+            showNotice('Áudio do desktop conectado direto pelo dispositivo de entrada!', 'success');
+            return;
+          }
+        } catch {
+          // Fall through to getDisplayMedia system audio picker
         }
+      }
+
+      try {
+        const displayOpts = {
+          video: {
+            displaySurface: 'monitor',
+            width: { ideal: 640 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 5 },
+          },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            suppressLocalAudioPlayback: false,
+          },
+          systemAudio: 'include',
+          monitorTypeSurfaces: 'include',
+          surfaceSwitching: 'include',
+        } as DisplayMediaStreamOptions;
+
+        const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
+        const key = `desktop_audio_${target?.id ?? 'desktop1'}`;
+        activeStreamsRef.current.get(key)?.getTracks().forEach((t) => t.stop());
+        activeStreamsRef.current.set(key, stream);
+
+        // IMPORTANT: Do NOT stop the video track! Keeping it alive in a muted hidden video element
+        // keeps Chrome/Edge's Windows system audio loopback streaming reliably.
+        const keepaliveVideo = document.createElement('video');
+        keepaliveVideo.srcObject = stream;
+        keepaliveVideo.muted = true;
+        keepaliveVideo.playsInline = true;
+        void keepaliveVideo.play().catch(() => {});
+
+        const gotAudio = await attachDesktopAudioToChannel(stream, channelId);
+        if (gotAudio) {
+          showNotice('Áudio do desktop ativo! Todos os sons do PC (incluindo apps de timbres) já entram no mixer.', 'success');
+        } else {
+          stream.getTracks().forEach((t) => t.stop());
+          activeStreamsRef.current.delete(key);
+          showNotice(
+            'Nenhum áudio veio na captura. No Chrome/Edge, escolha "Tela inteira" e marque "Compartilhar também o áudio do sistema".',
+            'error'
+          );
+        }
+
+        stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          keepaliveVideo.srcObject = null;
+          activeStreamsRef.current.delete(key);
+          if (target) {
+            audioEngineRef.current?.disconnectChannelSource(target.id);
+            setConnectedChannelIds((prev) => {
+              const next = new Set(prev);
+              next.delete(target.id);
+              return next;
+            });
+          }
+        });
       } catch {
         showNotice('Captura de áudio do desktop cancelada.', 'info');
       }
     },
-    [attachDesktopAudioToChannel, showNotice]
+    [attachDesktopAudioToChannel, audioChannels, showNotice]
   );
 
   const connectMicChannel = useCallback(
@@ -1291,9 +1401,14 @@ export default function App() {
   };
 
   const handleUpdateChannel = (channelId: string, patch: Partial<AudioChannel>) => {
-    setAudioChannels((prev) =>
-      prev.map((ch) => (ch.id === channelId ? { ...ch, ...patch } : ch))
-    );
+    setAudioChannels((prev) => {
+      const next = prev.map((ch) => (ch.id === channelId ? { ...ch, ...patch } : ch));
+      if (patch.sendToMonitor !== undefined) {
+        const anyMonitor = next.some((c) => c.sendToMonitor);
+        void audioEngineRef.current?.setMonitorPlayback(anyMonitor);
+      }
+      return next;
+    });
   };
 
   const handleUpdateSettings = (patch: Partial<StudioSettings>) => {

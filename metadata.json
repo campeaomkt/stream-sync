@@ -1,0 +1,6 @@
+{
+  "name": "StreamSync",
+  "description": "Estúdio de transmissão estilo OBS com câmera virtual sincronizada com áudio (A/V) e controle avançado de roteamento virtual para Google Meet, Zoom e Teams.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

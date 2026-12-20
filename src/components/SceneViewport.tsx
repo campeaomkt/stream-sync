@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   Camera,
   MonitorUp,
+  AppWindow,
   Settings2,
   SlidersHorizontal,
   ArrowRightLeft,
@@ -9,7 +10,12 @@ import {
   Maximize2,
   Radio,
 } from 'lucide-react';
-import { Scene, SceneSource, SceneTransform } from '../types/studio';
+import {
+  AccessibilityColors,
+  Scene,
+  SceneSource,
+  SceneTransform,
+} from '../types/studio';
 
 interface SceneViewportProps {
   programCanvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -22,11 +28,16 @@ interface SceneViewportProps {
   virtualCamActive: boolean;
   resolutionWidth: number;
   resolutionHeight: number;
+  snapEnabled: boolean;
+  snapSensitivityPx: number;
+  snapToScreenEdges: boolean;
+  snapToOtherSources: boolean;
+  accessibility: AccessibilityColors;
   onUpdateSourceTransform: (sceneId: string, sourceId: string, transform: SceneTransform) => void;
   onTransitionToProgram: () => void;
   onCutToProgram: () => void;
   onActivateCamera: () => void;
-  onActivateScreen: () => void;
+  onActivateCapture: (surface: 'monitor' | 'window' | 'any') => void;
   onOpenSourceProps: (source: SceneSource) => void;
   onOpenSourceFilters: (source: SceneSource) => void;
   onOpenPip: () => void;
@@ -42,6 +53,10 @@ type DragState = {
   rectH: number;
 };
 
+function isCaptureKind(kind: SceneSource['kind']) {
+  return kind === 'monitor' || kind === 'window' || kind === 'game' || kind === 'screen';
+}
+
 export const SceneViewport: React.FC<SceneViewportProps> = ({
   programCanvasRef,
   previewCanvasRef,
@@ -53,11 +68,16 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   virtualCamActive,
   resolutionWidth,
   resolutionHeight,
+  snapEnabled,
+  snapSensitivityPx,
+  snapToScreenEdges,
+  snapToOtherSources,
+  accessibility,
   onUpdateSourceTransform,
   onTransitionToProgram,
   onCutToProgram,
   onActivateCamera,
-  onActivateScreen,
+  onActivateCapture,
   onOpenSourceProps,
   onOpenSourceFilters,
   onOpenPip,
@@ -66,10 +86,11 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
 
-  const handlePointerDown = (
-    e: React.PointerEvent,
-    mode: 'move' | 'resize'
-  ) => {
+  const selectionBorderColor = accessibility.enabled
+    ? accessibility.sourceSelected
+    : '#3b82f6';
+
+  const handlePointerDown = (e: React.PointerEvent, mode: 'move' | 'resize') => {
     if (!selectedSource || selectedSource.locked || !overlayRef.current) return;
     e.stopPropagation();
     const rect = overlayRef.current.getBoundingClientRect();
@@ -91,8 +112,36 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     const dy = (e.clientY - dragState.startY) / Math.max(1, dragState.rectH);
 
     if (dragState.mode === 'move') {
-      const nextX = Math.max(-0.5, Math.min(0.95, dragState.orig.x + dx));
-      const nextY = Math.max(-0.5, Math.min(0.95, dragState.orig.y + dy));
+      let nextX = Math.max(-0.5, Math.min(0.95, dragState.orig.x + dx));
+      let nextY = Math.max(-0.5, Math.min(0.95, dragState.orig.y + dy));
+
+      if (snapEnabled) {
+        const threshX = snapSensitivityPx / Math.max(100, dragState.rectW);
+        const threshY = snapSensitivityPx / Math.max(100, dragState.rectH);
+        const w = dragState.orig.w;
+        const h = dragState.orig.h;
+
+        if (snapToScreenEdges) {
+          if (Math.abs(nextX) < threshX) nextX = 0;
+          if (Math.abs(nextY) < threshY) nextY = 0;
+          if (Math.abs(nextX + w - 1) < threshX) nextX = 1 - w;
+          if (Math.abs(nextY + h - 1) < threshY) nextY = 1 - h;
+        }
+        if (snapToOtherSources) {
+          for (const other of editableScene.sources) {
+            if (other.id === dragState.sourceId || !other.visible) continue;
+            const ox = other.transform.x;
+            const oy = other.transform.y;
+            const ow = other.transform.w;
+            const oh = other.transform.h;
+            if (Math.abs(nextX - (ox + ow)) < threshX) nextX = ox + ow;
+            if (Math.abs(nextX + w - ox) < threshX) nextX = ox - w;
+            if (Math.abs(nextY - (oy + oh)) < threshY) nextY = oy + oh;
+            if (Math.abs(nextY + h - oy) < threshY) nextY = oy - h;
+          }
+        }
+      }
+
       onUpdateSourceTransform(editableScene.id, dragState.sourceId, {
         ...dragState.orig,
         x: nextX,
@@ -114,12 +163,12 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   };
 
   const hasWebcamSource = editableScene.sources.some((s) => s.kind === 'webcam');
-  const hasScreenSource = editableScene.sources.some((s) => s.kind === 'screen');
+  const firstCaptureSource = editableScene.sources.find((s) => isCaptureKind(s.kind));
   const anyWebcamConnected = editableScene.sources.some(
     (s) => s.kind === 'webcam' && connectedSourceIds.has(s.id)
   );
-  const anyScreenConnected = editableScene.sources.some(
-    (s) => s.kind === 'screen' && connectedSourceIds.has(s.id)
+  const anyCaptureConnected = editableScene.sources.some(
+    (s) => isCaptureKind(s.kind) && connectedSourceIds.has(s.id)
   );
 
   const canDragSelected =
@@ -127,7 +176,8 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     !selectedSource.locked &&
     selectedSource.visible &&
     selectedSource.kind !== 'microphone' &&
-    selectedSource.kind !== 'desktop_audio';
+    selectedSource.kind !== 'desktop_audio' &&
+    selectedSource.kind !== 'app_audio';
 
   const handleResetTransform = () => {
     if (!selectedSource) return;
@@ -142,11 +192,9 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-w-0 min-h-0 gap-2">
-      {/* Main canvas area */}
-      <div className="flex-1 min-h-[260px] bg-[#07090c] border border-[#232833] rounded-md p-3 flex items-center justify-center relative overflow-hidden">
+      <div className="flex-1 min-h-[260px] bg-[#0a0c10] border border-[#232833] rounded-md p-3 flex items-center justify-center relative overflow-hidden">
         {studioMode ? (
           <div className="w-full h-full grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center">
-            {/* Preview monitor */}
             <div className="flex flex-col items-center gap-1.5 min-w-0">
               <div className="flex items-center justify-between w-full text-[11px] text-[#93c5fd] font-medium px-1">
                 <span>Prévia — {previewScene.name}</span>
@@ -172,19 +220,20 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                       top: `${selectedSource.transform.y * 100}%`,
                       width: `${selectedSource.transform.w * 100}%`,
                       height: `${selectedSource.transform.h * 100}%`,
+                      borderColor: selectionBorderColor,
                     }}
-                    className="absolute border-2 border-[#3b82f6] cursor-move"
+                    className="absolute border-2 cursor-move"
                   >
                     <div
                       onPointerDown={(e) => handlePointerDown(e, 'resize')}
-                      className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 bg-[#3b82f6] border border-white rounded-[2px] cursor-nwse-resize"
+                      style={{ backgroundColor: selectionBorderColor }}
+                      className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border border-white rounded-[2px] cursor-nwse-resize"
                     />
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Transition middle column */}
             <div className="flex md:flex-col items-center justify-center gap-2 shrink-0">
               <button
                 type="button"
@@ -203,7 +252,6 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
               </button>
             </div>
 
-            {/* Program monitor */}
             <div className="flex flex-col items-center gap-1.5 min-w-0">
               <div className="flex items-center justify-between w-full text-[11px] text-[#e2e8f0] font-medium px-1">
                 <span>Programa — {activeScene.name}</span>
@@ -225,7 +273,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
           <div className="relative w-full h-full flex items-center justify-center">
             <div
               ref={overlayRef}
-              className="relative max-w-full max-h-full aspect-video w-auto h-full bg-black border border-[#232833] rounded overflow-hidden"
+              className="relative max-w-full max-h-full aspect-video w-auto h-full bg-black border border-[#2563eb]/80 rounded-[2px] overflow-hidden"
             >
               <canvas
                 ref={programCanvasRef}
@@ -243,16 +291,21 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                     top: `${selectedSource.transform.y * 100}%`,
                     width: `${selectedSource.transform.w * 100}%`,
                     height: `${selectedSource.transform.h * 100}%`,
+                    borderColor: selectionBorderColor,
                   }}
-                  className="absolute border-2 border-[#3b82f6] cursor-move"
+                  className="absolute border-2 cursor-move"
                 >
-                  <span className="absolute -top-5 left-0 bg-[#2563eb] text-white text-[10px] font-medium px-1.5 py-0.5 rounded-t whitespace-nowrap">
+                  <span
+                    style={{ backgroundColor: selectionBorderColor }}
+                    className="absolute -top-5 left-0 text-white text-[10px] font-medium px-1.5 py-0.5 rounded-t whitespace-nowrap"
+                  >
                     {selectedSource.name}
                   </span>
                   <div
                     onPointerDown={(e) => handlePointerDown(e, 'resize')}
+                    style={{ backgroundColor: selectionBorderColor }}
                     title="Redimensionar fonte"
-                    className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 bg-[#3b82f6] border border-white rounded-[2px] cursor-nwse-resize"
+                    className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 border border-white rounded-[2px] cursor-nwse-resize"
                   />
                 </div>
               )}
@@ -267,7 +320,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
         )}
       </div>
 
-      {/* Selected source quick toolbar & capture triggers */}
+      {/* Selected source toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#12151b] border border-[#232833] rounded-md">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs text-[#a1a9b8] truncate max-w-[180px]">
@@ -291,7 +344,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 Filtros
               </button>
-              {!selectedSource.locked && selectedSource.kind !== 'microphone' && selectedSource.kind !== 'desktop_audio' && (
+              {canDragSelected && (
                 <button
                   type="button"
                   onClick={handleResetTransform}
@@ -321,18 +374,34 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
               {anyWebcamConnected ? 'Câmera Ativa' : 'Ativar Câmera'}
             </button>
           )}
-          {hasScreenSource && (
+          {firstCaptureSource && (
             <button
               type="button"
-              onClick={onActivateScreen}
+              onClick={() =>
+                onActivateCapture(
+                  firstCaptureSource.kind === 'monitor'
+                    ? 'monitor'
+                    : firstCaptureSource.kind === 'window'
+                    ? 'window'
+                    : 'any'
+                )
+              }
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                anyScreenConnected
+                anyCaptureConnected
                   ? 'bg-[#14271d] border-[#16a34a]/60 text-[#86efac]'
                   : 'bg-[#181c24] hover:bg-[#222834] border-[#2d3544] text-[#e2e8f0]'
               }`}
             >
-              <MonitorUp className="w-3.5 h-3.5" />
-              {anyScreenConnected ? 'Tela Ativa' : 'Compartilhar Tela'}
+              {firstCaptureSource.kind === 'window' ? (
+                <AppWindow className="w-3.5 h-3.5" />
+              ) : (
+                <MonitorUp className="w-3.5 h-3.5" />
+              )}
+              {anyCaptureConnected
+                ? 'Captura Ativa'
+                : firstCaptureSource.kind === 'window'
+                ? 'Capturar Janela'
+                : 'Capturar Monitor'}
             </button>
           )}
           <button

@@ -18,6 +18,8 @@ import {
   DEFAULT_AUDIO_FILTERS,
   DEFAULT_SCENES,
   DEFAULT_SETTINGS,
+  GLOBAL_SLOT_META,
+  formatFilenamePattern,
   loadStudioState,
   saveStudioState,
 } from './utils/defaults';
@@ -34,10 +36,10 @@ import { AudioMixerPanel } from './components/AudioMixerPanel';
 import { ControlsPanel } from './components/ControlsPanel';
 import { RoutingView } from './components/RoutingView';
 import { MeetZoomGuideView } from './components/MeetZoomGuideView';
+import { ObsSettingsModal } from './components/ObsSettingsModal';
 import {
   AddSourceModal,
   AudioFiltersModal,
-  SettingsModal,
   SourcePropsModal,
   VirtualCamPreviewModal,
 } from './components/StudioModals';
@@ -58,6 +60,17 @@ function normalizeKeyLabel(key: string): string {
   return upper.slice(0, 6);
 }
 
+function eventToCombo(e: KeyboardEvent): string {
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  const k = e.key;
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(k)) return '';
+  parts.push(k.length === 1 ? k.toUpperCase() : k);
+  return parts.join('+');
+}
+
 export default function App() {
   const initial = useMemo(() => loadStudioState(), []);
   const [scenes, setScenes] = useState<Scene[]>(initial.scenes);
@@ -69,7 +82,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
 
-  // Real runtime state
   const [connectedSourceIds, setConnectedSourceIds] = useState<Set<string>>(new Set());
   const [connectedChannelIds, setConnectedChannelIds] = useState<Set<string>>(new Set());
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfoSimple[]>([]);
@@ -97,11 +109,12 @@ export default function App() {
   const [showAddSource, setShowAddSource] = useState(false);
   const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
   const [editingFilterChannelId, setEditingFilterChannelId] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsModalTab, setSettingsModalTab] = useState<
+    'geral' | 'aparencia' | 'transmissao' | 'saida' | 'audio' | 'video' | 'atalhos' | 'acessibilidade' | 'avancado' | null
+  >(null);
   const [showVirtualPreview, setShowVirtualPreview] = useState(false);
   const [toast, setToast] = useState<{ message: string; kind: 'info' | 'error' | 'success' } | null>(null);
 
-  // Refs for real-time engine
   const audioEngineRef = useRef<StreamSyncAudioEngine | null>(null);
   if (!audioEngineRef.current) {
     audioEngineRef.current = new StreamSyncAudioEngine();
@@ -112,17 +125,16 @@ export default function App() {
   const mediaAssetsRef = useRef<MediaAssetCache>({
     videos: new Map(),
     images: new Map(),
+    slides: new Map(),
   });
   const activeStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordStartTimeRef = useRef<number>(0);
 
-  // Keyboard overlay state (refs so RAF stays fast without re-renders)
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const recentKeysRef = useRef<string[]>([]);
 
-  // Transition state refs
   const fromCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const toCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const transitionRef = useRef<{
@@ -133,7 +145,6 @@ export default function App() {
     fromScene: Scene | null;
   }>({ active: false, startedAt: 0, durationMs: 250, type: 'fade', fromScene: null });
 
-  // Latest state refs for RAF loop
   const scenesRef = useRef(scenes);
   const activeSceneIdRef = useRef(activeSceneId);
   const previewSceneIdRef = useRef(previewSceneId);
@@ -156,7 +167,7 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Persist workspace to localStorage
+  // Persist workspace
   useEffect(() => {
     const id = setTimeout(() => {
       saveStudioState({
@@ -170,7 +181,7 @@ export default function App() {
     return () => clearTimeout(id);
   }, [scenes, activeSceneId, previewSceneId, audioChannels, settings]);
 
-  // Sync audio parameters to real Web Audio graph
+  // Sync audio parameters to Web Audio graph
   useEffect(() => {
     const engine = audioEngineRef.current;
     if (!engine) return;
@@ -190,7 +201,6 @@ export default function App() {
     settings.monitorOutputDeviceId,
   ]);
 
-  // Enumerate connected media devices
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
@@ -204,7 +214,7 @@ export default function App() {
       setAudioInputDevices(list.filter((d) => d.kind === 'audioinput').map(mapInfo));
       setAudioOutputDevices(list.filter((d) => d.kind === 'audiooutput').map(mapInfo));
     } catch {
-      // Ignore permission denial on initial load
+      // Ignore permission denial
     }
   }, []);
 
@@ -216,35 +226,7 @@ export default function App() {
     };
   }, [refreshDevices]);
 
-  // Keyboard listener for Virtual Keyboard source overlay
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const label = normalizeKeyLabel(e.key);
-      if (!pressedKeysRef.current.has(label)) {
-        pressedKeysRef.current.add(label);
-        recentKeysRef.current = [...recentKeysRef.current.slice(-11), label];
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      const label = normalizeKeyLabel(e.key);
-      pressedKeysRef.current.delete(label);
-    };
-    const onBlur = () => {
-      pressedKeysRef.current.clear();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
-
-  // Preload persisted data-URL images
+  // Preload persisted image & slideshow data URLs
   useEffect(() => {
     scenes.forEach((sc) => {
       sc.sources.forEach((src) => {
@@ -253,11 +235,22 @@ export default function App() {
           img.src = src.imageUrl;
           mediaAssetsRef.current.images.set(src.id, img);
         }
+        if (src.kind === 'slideshow' && src.slideshowConfig?.images?.length) {
+          const existing = mediaAssetsRef.current.slides.get(src.id);
+          if (!existing || existing.length !== src.slideshowConfig.images.length) {
+            const imgs = src.slideshowConfig.images.map((url) => {
+              const i = new Image();
+              i.src = url;
+              return i;
+            });
+            mediaAssetsRef.current.slides.set(src.id, imgs);
+          }
+        }
       });
     });
   }, [scenes]);
 
-  // Clean up hardware streams & audio engine on unmount
+  // Clean up on unmount
   useEffect(() => {
     return () => {
       activeStreamsRef.current.forEach((stream) => {
@@ -268,7 +261,7 @@ export default function App() {
     };
   }, []);
 
-  // Real-time Canvas Compositor loop
+  // Canvas compositor loop
   useEffect(() => {
     if (!fromCanvasRef.current) fromCanvasRef.current = document.createElement('canvas');
     if (!toCanvasRef.current) toCanvasRef.current = document.createElement('canvas');
@@ -318,8 +311,8 @@ export default function App() {
             const fCtx = fc.getContext('2d');
             const tCtx = tc.getContext('2d');
             if (fCtx && tCtx) {
-              renderSceneToContext(fCtx, tr.fromScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current);
-              renderSceneToContext(tCtx, activeScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current);
+              renderSceneToContext(fCtx, tr.fromScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current, allScenes, new Set(), now);
+              renderSceneToContext(tCtx, activeScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current, allScenes, new Set(), now);
               renderTransitionFrame(ctx, fc, tc, progress, tr.type, w, h);
             }
             if (progress >= 1) {
@@ -327,7 +320,7 @@ export default function App() {
               tr.fromScene = null;
             }
           } else {
-            renderSceneToContext(ctx, activeScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current);
+            renderSceneToContext(ctx, activeScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current, allScenes, new Set(), now);
           }
         }
       }
@@ -340,7 +333,7 @@ export default function App() {
         }
         const pCtx = prvCanvas.getContext('2d');
         if (pCtx) {
-          renderSceneToContext(pCtx, previewScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current);
+          renderSceneToContext(pCtx, previewScene, w, h, mediaAssetsRef.current, pressedKeysRef.current, recentKeysRef.current, allScenes, new Set(), now);
         }
       }
 
@@ -356,8 +349,10 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Poll real audio VU meters smoothly at ~16fps
+  // Poll VU meters respecting meterDecayRate
   useEffect(() => {
+    const intervalMs =
+      settings.meterDecayRate === 'fast' ? 55 : settings.meterDecayRate === 'medium' ? 110 : 190;
     const id = setInterval(() => {
       const engine = audioEngineRef.current;
       if (!engine) return;
@@ -367,11 +362,11 @@ export default function App() {
       });
       setMeterReadings(readings);
       setMasterMeter(engine.readVirtualMasterMeter());
-    }, 65);
+    }, intervalMs);
     return () => clearInterval(id);
-  }, []);
+  }, [settings.meterDecayRate]);
 
-  // Timers for Virtual Cam & Recording
+  // Timers
   useEffect(() => {
     if (!virtualCamActive && !recordingActive) return;
     const id = setInterval(() => {
@@ -383,7 +378,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [virtualCamActive, recordingActive]);
 
-  // Derived active / preview scenes
   const activeScene = useMemo(
     () => scenes.find((s) => s.id === activeSceneId) ?? scenes[0],
     [scenes, activeSceneId]
@@ -406,56 +400,253 @@ export default function App() {
     [audioChannels, editingFilterChannelId]
   );
 
-  // Trigger smooth scene transition
-  const triggerSceneTransition = useCallback(
-    (nextSceneId: string, forceCut = false) => {
-      if (nextSceneId === activeSceneIdRef.current) return;
-      const fromScene = scenesRef.current.find((s) => s.id === activeSceneIdRef.current) ?? null;
-      const s = settingsRef.current;
-      transitionRef.current = {
-        active: !forceCut && s.transitionType !== 'cut' && s.transitionDurationMs > 0,
-        startedAt: performance.now(),
-        durationMs: forceCut ? 0 : s.transitionDurationMs,
-        type: forceCut ? 'cut' : s.transitionType,
-        fromScene,
+  const triggerSceneTransition = useCallback((nextSceneId: string, forceCut = false) => {
+    if (nextSceneId === activeSceneIdRef.current) return;
+    const fromScene = scenesRef.current.find((s) => s.id === activeSceneIdRef.current) ?? null;
+    const s = settingsRef.current;
+    transitionRef.current = {
+      active: !forceCut && s.transitionType !== 'cut' && s.transitionDurationMs > 0,
+      startedAt: performance.now(),
+      durationMs: forceCut ? 0 : s.transitionDurationMs,
+      type: forceCut ? 'cut' : s.transitionType,
+      fromScene,
+    };
+    setActiveSceneId(nextSceneId);
+  }, []);
+
+  // Apply OBS Settings & sync Global Audio Devices live to Mixer
+  const handleApplySettings = (next: StudioSettings) => {
+    setSettings(next);
+    setAudioChannels((prev) => {
+      const updated: AudioChannel[] = [];
+      for (const meta of GLOBAL_SLOT_META) {
+        const val = next.globalAudio[meta.slot];
+        if (val === 'disabled') {
+          audioEngineRef.current?.removeChannel(meta.id);
+          continue;
+        }
+        const existing = prev.find((c) => c.id === meta.id);
+        if (existing) {
+          updated.push({
+            ...existing,
+            deviceId: val === 'default' ? undefined : val,
+          });
+        } else {
+          updated.push({
+            id: meta.id,
+            name: meta.name,
+            kind: meta.kind,
+            isGlobal: true,
+            globalSlot: meta.slot,
+            deviceId: val === 'default' ? undefined : val,
+            volumeDb: 0,
+            muted: false,
+            pan: 0,
+            sendToVirtualCam: true,
+            sendToMonitor: meta.kind === 'desktop_audio',
+            sendToRecord: true,
+            filters:
+              meta.kind === 'desktop_audio'
+                ? {
+                    ...DEFAULT_AUDIO_FILTERS,
+                    noiseFilterEnabled: false,
+                    compressorEnabled: false,
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                  }
+                : { ...DEFAULT_AUDIO_FILTERS },
+          });
+        }
+      }
+      const customChannels = prev.filter((c) => !c.globalSlot);
+      return [...updated, ...customChannels];
+    });
+    showNotice('Configurações aplicadas.', 'success');
+  };
+
+  // Virtual Camera A/V
+  const handleToggleVirtualCam = useCallback(async () => {
+    const engine = audioEngineRef.current!;
+    if (virtualCamActive) {
+      virtualCamStream?.getVideoTracks().forEach((t) => t.stop());
+      setVirtualCamStream(null);
+      setVirtualCamActive(false);
+      setVirtualCamElapsedSec(0);
+      await engine.setVirtualBusPlayback(false);
+      showNotice('Câmera Virtual A/V encerrada.', 'info');
+      return;
+    }
+
+    const canvas = programCanvasRef.current;
+    if (!canvas) return;
+    engine.ensureContext(settingsRef.current.sampleRate);
+    const videoStream = canvas.captureStream(settingsRef.current.fps);
+    const audioStream = engine.getVirtualAudioStream();
+
+    const combined = new MediaStream();
+    videoStream.getVideoTracks().forEach((t) => combined.addTrack(t));
+    audioStream?.getAudioTracks().forEach((t) => combined.addTrack(t));
+
+    await engine.setVirtualOutputDevice(settingsRef.current.virtualAudioOutputDeviceId);
+    await engine.setVirtualBusPlayback(true);
+
+    setVirtualCamStream(combined);
+    setVirtualCamActive(true);
+    setVirtualCamElapsedSec(0);
+    showNotice(
+      `Câmera Virtual A/V iniciada · Saída: ${settingsRef.current.virtualAudioOutputLabel}`,
+      'success'
+    );
+  }, [showNotice, virtualCamActive, virtualCamStream]);
+
+  // Recording with real format/bitrate/filenamePattern
+  const handleToggleRecording = useCallback(() => {
+    if (recordingActive && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecordingActive(false);
+      return;
+    }
+
+    const canvas = programCanvasRef.current;
+    const engine = audioEngineRef.current;
+    const s = settingsRef.current;
+    if (!canvas || !engine) return;
+
+    engine.ensureContext(s.sampleRate);
+    const videoStream = canvas.captureStream(s.fps);
+    const recordAudioStream = engine.getRecordAudioStream();
+    const combined = new MediaStream();
+    videoStream.getVideoTracks().forEach((t) => combined.addTrack(t));
+    recordAudioStream?.getAudioTracks().forEach((t) => combined.addTrack(t));
+
+    const preferred =
+      s.recordingFormat === 'mp4'
+        ? ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+        : s.recordingFormat === 'webm-vp8'
+        ? ['video/webm;codecs=vp8,opus', 'video/webm']
+        : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mimeType = preferred.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+    const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+
+    try {
+      const options: MediaRecorderOptions = {
+        videoBitsPerSecond: s.videoBitrateKbps * 1000,
+        audioBitsPerSecond: s.audioBitrateKbps * 1000,
       };
-      setActiveSceneId(nextSceneId);
-    },
-    []
-  );
+      if (mimeType) options.mimeType = mimeType;
+
+      const recorder = new MediaRecorder(combined, options);
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordChunksRef.current, { type: mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const durationSec = Math.max(1, Math.round((Date.now() - recordStartTimeRef.current) / 1000));
+        const filename = `${formatFilenamePattern(settingsRef.current.filenamePattern)}.${ext}`;
+        setRecordedClips((prev) => [
+          {
+            id: `clip_${Date.now()}`,
+            name: filename,
+            url,
+            sizeBytes: blob.size,
+            durationSec,
+            createdAt: new Date().toLocaleTimeString('pt-BR'),
+          },
+          ...prev,
+        ]);
+        showNotice(`Gravação salva: ${filename}`, 'success');
+      };
+
+      recordStartTimeRef.current = Date.now();
+      recorderRef.current = recorder;
+      recorder.start(500);
+      setRecordingElapsedSec(0);
+      setRecordingActive(true);
+      showNotice('Gravação iniciada (vídeo + mixagem de áudio).', 'info');
+    } catch {
+      showNotice('Não foi possível iniciar a gravação neste navegador.', 'error');
+    }
+  }, [recordingActive, showNotice]);
+
+  // Keyboard listener for Virtual Keyboard overlay AND configured Hotkeys
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const label = normalizeKeyLabel(e.key);
+      if (!pressedKeysRef.current.has(label)) {
+        pressedKeysRef.current.add(label);
+        recentKeysRef.current = [...recentKeysRef.current.slice(-11), label];
+      }
+
+      const combo = eventToCombo(e);
+      if (!combo) return;
+      const hk = settingsRef.current.hotkeys;
+      if (hk.startRecording && combo === hk.startRecording && !recordingActive) {
+        e.preventDefault();
+        handleToggleRecording();
+      } else if (hk.stopRecording && combo === hk.stopRecording && recordingActive) {
+        e.preventDefault();
+        handleToggleRecording();
+      } else if (hk.startVirtualCam && combo === hk.startVirtualCam && !virtualCamActive) {
+        e.preventDefault();
+        void handleToggleVirtualCam();
+      } else if (hk.stopVirtualCam && combo === hk.stopVirtualCam && virtualCamActive) {
+        e.preventDefault();
+        void handleToggleVirtualCam();
+      } else if (hk.toggleStudioMode && combo === hk.toggleStudioMode) {
+        e.preventDefault();
+        setSettings((prev) => ({ ...prev, studioMode: !prev.studioMode }));
+      } else if (hk.toggleDesktopMute && combo === hk.toggleDesktopMute) {
+        e.preventDefault();
+        setAudioChannels((prev) =>
+          prev.map((c) => (c.globalSlot === 'desktop1' ? { ...c, muted: !c.muted } : c))
+        );
+      } else if (hk.toggleMicMute && combo === hk.toggleMicMute) {
+        e.preventDefault();
+        setAudioChannels((prev) =>
+          prev.map((c) => (c.globalSlot === 'mic1' ? { ...c, muted: !c.muted } : c))
+        );
+      } else if (hk.triggerTransition && combo === hk.triggerTransition) {
+        e.preventDefault();
+        triggerSceneTransition(previewSceneIdRef.current);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeysRef.current.delete(normalizeKeyLabel(e.key));
+    };
+    const onBlur = () => {
+      pressedKeysRef.current.clear();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [handleToggleRecording, handleToggleVirtualCam, recordingActive, triggerSceneTransition, virtualCamActive]);
 
   // Scene CRUD
   const handleSelectScene = (sceneId: string) => {
     setSelectedSourceId(null);
-    if (settings.studioMode) {
-      setPreviewSceneId(sceneId);
-    } else {
-      triggerSceneTransition(sceneId);
-    }
+    if (settings.studioMode) setPreviewSceneId(sceneId);
+    else triggerSceneTransition(sceneId);
   };
 
   const handleAddScene = () => {
     const newScene: Scene = {
       id: `scene_${Date.now()}`,
       name: `Cena ${scenes.length + 1}`,
-      sources: [
-        {
-          id: `src_bg_${Date.now()}`,
-          name: 'Fundo de Estúdio',
-          kind: 'color',
-          visible: true,
-          locked: true,
-          transform: { x: 0, y: 0, w: 1, h: 1, opacity: 1, flipX: false, borderRadius: 0, borderWidth: 0, borderColor: '#2563eb' },
-          colorConfig: { color: '#0d111a', gradientTo: '#162032' },
-        },
-      ],
+      sources: [],
     };
     setScenes((prev) => [...prev, newScene]);
-    if (settings.studioMode) {
-      setPreviewSceneId(newScene.id);
-    } else {
-      triggerSceneTransition(newScene.id);
-    }
+    if (settings.studioMode) setPreviewSceneId(newScene.id);
+    else triggerSceneTransition(newScene.id);
   };
 
   const handleDuplicateScene = () => {
@@ -554,6 +745,7 @@ export default function App() {
     }
     mediaAssetsRef.current.videos.delete(sourceId);
     mediaAssetsRef.current.images.delete(sourceId);
+    mediaAssetsRef.current.slides.delete(sourceId);
     setConnectedSourceIds((prev) => {
       const next = new Set(prev);
       next.delete(sourceId);
@@ -571,46 +763,66 @@ export default function App() {
 
   const handleAddSource = (kind: SourceKind) => {
     const id = `src_${Date.now()}`;
-    let newSource: SceneSource;
-
     const baseTransform: SceneTransform = {
-      x: 0.15,
-      y: 0.15,
-      w: 0.45,
-      h: 0.45,
+      x: 0.1,
+      y: 0.1,
+      w: 0.5,
+      h: 0.5,
       opacity: 1,
       flipX: false,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: '#334155',
+      borderRadius: 0,
+      borderWidth: 0,
+      borderColor: '#2563eb',
     };
 
+    let newSource: SceneSource;
+
     switch (kind) {
+      case 'monitor':
+        newSource = {
+          id,
+          name: 'Captura de monitor',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
+        };
+        break;
+      case 'window':
+        newSource = {
+          id,
+          name: 'Captura de janela',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
+        };
+        break;
+      case 'game':
+        newSource = {
+          id,
+          name: 'Captura de jogo',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
+        };
+        break;
       case 'webcam':
         newSource = {
           id,
-          name: 'Câmera',
+          name: 'Dispositivo de captura de vídeo',
           kind,
           visible: true,
           locked: false,
-          transform: { ...baseTransform, x: 0.72, y: 0.08, w: 0.24, h: 0.28, flipX: true, borderColor: '#3b82f6', borderWidth: 2 },
-        };
-        break;
-      case 'screen':
-        newSource = {
-          id,
-          name: 'Captura de Tela',
-          kind,
-          visible: true,
-          locked: false,
-          transform: { ...baseTransform, x: 0.04, y: 0.05, w: 0.92, h: 0.85 },
+          transform: { ...baseTransform, x: 0.72, y: 0.06, w: 0.24, h: 0.28, flipX: true },
         };
         break;
       case 'microphone': {
         const chId = `ch_mic_${Date.now()}`;
         const newCh: AudioChannel = {
           id: chId,
-          name: `Microfone ${audioChannels.filter((c) => c.kind === 'microphone').length + 1}`,
+          name: `Entrada de áudio ${audioChannels.filter((c) => c.kind === 'microphone').length + 1}`,
           kind: 'microphone',
           isGlobal: false,
           linkedSourceId: id,
@@ -634,31 +846,100 @@ export default function App() {
         };
         break;
       }
-      case 'virtual_keyboard':
+      case 'desktop_audio':
+      case 'app_audio': {
+        const chId = `ch_out_${Date.now()}`;
+        const label = kind === 'app_audio' ? 'Áudio de aplicativo' : 'Saída de áudio';
+        const newCh: AudioChannel = {
+          id: chId,
+          name: label,
+          kind: 'desktop_audio',
+          isGlobal: false,
+          linkedSourceId: id,
+          volumeDb: 0,
+          muted: false,
+          pan: 0,
+          sendToVirtualCam: settings.autoRouteNewAudioToVirtual,
+          sendToMonitor: true,
+          sendToRecord: true,
+          filters: {
+            ...DEFAULT_AUDIO_FILTERS,
+            noiseFilterEnabled: false,
+            compressorEnabled: false,
+            echoCancellation: false,
+            noiseSuppression: false,
+          },
+        };
+        setAudioChannels((prev) => [...prev, newCh]);
         newSource = {
           id,
-          name: 'Teclado Virtual',
+          name: label,
+          kind,
+          visible: true,
+          locked: true,
+          transform: { ...baseTransform, w: 0, h: 0 },
+          audioChannelId: chId,
+        };
+        break;
+      }
+      case 'slideshow':
+        newSource = {
+          id,
+          name: 'Apresentação de slides',
           kind,
           visible: true,
           locked: false,
-          transform: { ...baseTransform, x: 0.08, y: 0.73, w: 0.84, h: 0.23 },
-          keyboardConfig: { theme: 'dark', showKeyHistory: true, label: 'Atalhos ao vivo' },
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
+          slideshowConfig: { images: [], intervalSec: 5, currentIndex: 0, autoPlay: true },
+        };
+        break;
+      case 'scene_ref':
+        newSource = {
+          id,
+          name: 'Cena incorporada',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
+          refSceneId: scenes.find((s) => s.id !== editableScene.id)?.id ?? '',
+        };
+        break;
+      case 'browser':
+        newSource = {
+          id,
+          name: 'Navegador',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0.1, y: 0.1, w: 0.6, h: 0.5 },
+          browserConfig: { url: '', label: 'Navegador', bgColor: '#0f172a' },
+        };
+        break;
+      case 'virtual_keyboard':
+        newSource = {
+          id,
+          name: 'Teclado virtual',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0.08, y: 0.72, w: 0.84, h: 0.24, borderRadius: 10 },
+          keyboardConfig: { theme: 'dark', showKeyHistory: true, label: 'Teclado virtual' },
         };
         break;
       case 'text':
         newSource = {
           id,
-          name: 'Texto / Título',
+          name: 'Texto (GDI+)',
           kind,
           visible: true,
           locked: false,
-          transform: { ...baseTransform, x: 0.05, y: 0.8, w: 0.42, h: 0.13, borderWidth: 0 },
+          transform: { ...baseTransform, x: 0.05, y: 0.78, w: 0.42, h: 0.14, borderRadius: 8 },
           textConfig: {
-            text: 'Novo Título',
-            subtitle: 'Descrição da aula ou tópico',
-            fontSize: 26,
-            textColor: '#f8fafc',
-            bgColor: 'rgba(11, 13, 16, 0.82)',
+            text: 'Texto',
+            subtitle: '',
+            fontSize: 32,
+            textColor: '#ffffff',
+            bgColor: 'rgba(11, 13, 16, 0.75)',
             align: 'left',
           },
         };
@@ -666,32 +947,49 @@ export default function App() {
       case 'image':
         newSource = {
           id,
-          name: 'Imagem / Logo',
+          name: 'Imagem',
           kind,
           visible: true,
           locked: false,
-          transform: { ...baseTransform, x: 0.05, y: 0.05, w: 0.22, h: 0.22, borderWidth: 0 },
+          transform: { ...baseTransform, x: 0.05, y: 0.05, w: 0.28, h: 0.28 },
         };
         break;
       case 'video':
         newSource = {
           id,
-          name: 'Vídeo Local',
+          name: 'Mídia',
           kind,
           visible: true,
           locked: false,
-          transform: { ...baseTransform, x: 0.1, y: 0.1, w: 0.6, h: 0.6 },
+          transform: { ...baseTransform, x: 0.05, y: 0.05, w: 0.7, h: 0.7 },
+        };
+        break;
+      case 'glow':
+      case 'shadow':
+      case 'stroke':
+        newSource = {
+          id,
+          name: kind === 'glow' ? 'Glow' : kind === 'shadow' ? 'Shadow' : 'Stroke',
+          kind,
+          visible: true,
+          locked: false,
+          transform: { ...baseTransform, x: 0.1, y: 0.1, w: 0.4, h: 0.4, borderRadius: 10 },
+          effectConfig: {
+            color: kind === 'shadow' ? '#000000' : '#3b82f6',
+            intensity: 65,
+            spread: 18,
+          },
         };
         break;
       case 'color':
       default:
         newSource = {
           id,
-          name: 'Fundo Colorido',
+          name: 'Cor',
           kind: 'color',
           visible: true,
-          locked: true,
-          transform: { x: 0, y: 0, w: 1, h: 1, opacity: 1, flipX: false, borderRadius: 0, borderWidth: 0, borderColor: '#2563eb' },
+          locked: false,
+          transform: { ...baseTransform, x: 0, y: 0, w: 1, h: 1 },
           colorConfig: { color: '#0f172a', gradientTo: '#1e293b' },
         };
         break;
@@ -716,11 +1014,12 @@ export default function App() {
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: deviceId
+            ? { deviceId: { exact: deviceId }, width: { ideal: settingsRef.current.resolutionWidth }, height: { ideal: settingsRef.current.resolutionHeight } }
+            : { width: { ideal: settingsRef.current.resolutionWidth }, height: { ideal: settingsRef.current.resolutionHeight } },
           audio: false,
         });
-        const old = activeStreamsRef.current.get(sourceId);
-        old?.getTracks().forEach((t) => t.stop());
+        activeStreamsRef.current.get(sourceId)?.getTracks().forEach((t) => t.stop());
         activeStreamsRef.current.set(sourceId, stream);
 
         const videoEl = document.createElement('video');
@@ -749,48 +1048,65 @@ export default function App() {
     [refreshDevices, showNotice]
   );
 
-  const bindScreenStream = useCallback(
-    async (sourceId: string) => {
+  const attachDesktopAudioToChannel = useCallback(
+    (stream: MediaStream, preferredChannelId?: string) => {
+      if (stream.getAudioTracks().length === 0) return false;
+      const target =
+        (preferredChannelId && audioChannels.find((c) => c.id === preferredChannelId)) ||
+        audioChannels.find((c) => c.globalSlot === 'desktop1') ||
+        audioChannels.find((c) => c.kind === 'desktop_audio');
+      if (!target) return false;
+
+      audioEngineRef.current?.attachMediaStream(target, stream);
+      setConnectedChannelIds((prev) => new Set(prev).add(target.id));
+      setAudioChannels((prev) =>
+        prev.map((c) =>
+          c.id === target.id
+            ? { ...c, deviceLabel: 'Áudio capturado do desktop/aba', muted: false }
+            : c
+        )
+      );
+      return true;
+    },
+    [audioChannels]
+  );
+
+  const bindCaptureStream = useCallback(
+    async (sourceId: string, surface: 'monitor' | 'window' | 'browser' | 'any' = 'any') => {
       if (!navigator.mediaDevices?.getDisplayMedia) {
-        showNotice('Seu navegador não suporta captura de tela.', 'error');
+        showNotice('Seu navegador não suporta captura de monitor/janela.', 'error');
         return;
       }
       try {
+        const videoConstraints: DisplayMediaStreamOptions['video'] = {
+          frameRate: { ideal: settingsRef.current.fps },
+          ...(surface !== 'any' ? { displaySurface: surface } : {}),
+        } as MediaTrackConstraints;
+
         const stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: settings.fps } },
-          audio: true, // Capture desktop/tab audio automatically for the Virtual Audio Bus!
+          video: videoConstraints,
+          audio: true,
         });
-        const old = activeStreamsRef.current.get(sourceId);
-        old?.getTracks().forEach((t) => t.stop());
+
+        activeStreamsRef.current.get(sourceId)?.getTracks().forEach((t) => t.stop());
         activeStreamsRef.current.set(sourceId, stream);
 
         const videoEl = document.createElement('video');
         videoEl.srcObject = stream;
-        videoEl.muted = true; // Audio is routed through Web Audio mixer to avoid doubling
+        videoEl.muted = true;
         videoEl.playsInline = true;
         await videoEl.play();
         mediaAssetsRef.current.videos.set(sourceId, videoEl);
-
         setConnectedSourceIds((prev) => new Set(prev).add(sourceId));
 
-        // If the user checked "Share audio", route directly into Desktop Audio channel!
-        const desktopChannel = audioChannels.find((c) => c.kind === 'desktop_audio');
-        if (desktopChannel && stream.getAudioTracks().length > 0) {
-          audioEngineRef.current?.attachMediaStream(desktopChannel, stream);
-          setConnectedChannelIds((prev) => new Set(prev).add(desktopChannel.id));
-          setAudioChannels((prev) =>
-            prev.map((c) =>
-              c.id === desktopChannel.id
-                ? { ...c, deviceLabel: 'Áudio da tela compartilhada', muted: false }
-                : c
-            )
-          );
-          showNotice('Tela e áudio do sistema conectados ao mixer A/V.', 'success');
-        } else {
-          showNotice('Tela conectada. Para incluir som da guia, marque "Compartilhar áudio".', 'info');
-        }
+        const gotAudio = attachDesktopAudioToChannel(stream);
+        showNotice(
+          gotAudio
+            ? 'Captura e áudio do desktop conectados ao mixer A/V.'
+            : 'Captura iniciada. Marque "Compartilhar áudio" para enviar som ao mixer.',
+          gotAudio ? 'success' : 'info'
+        );
 
-        // Handle user clicking browser "Stop sharing" button
         stream.getVideoTracks()[0]?.addEventListener('ended', () => {
           mediaAssetsRef.current.videos.delete(sourceId);
           activeStreamsRef.current.delete(sourceId);
@@ -799,20 +1115,38 @@ export default function App() {
             next.delete(sourceId);
             return next;
           });
-          if (desktopChannel) {
-            audioEngineRef.current?.disconnectChannelSource(desktopChannel.id);
-            setConnectedChannelIds((prev) => {
-              const next = new Set(prev);
-              next.delete(desktopChannel.id);
-              return next;
-            });
-          }
         });
       } catch {
-        showNotice('Compartilhamento de tela cancelado.', 'info');
+        showNotice('Captura cancelada.', 'info');
       }
     },
-    [audioChannels, settings.fps, showNotice]
+    [attachDesktopAudioToChannel, showNotice]
+  );
+
+  const handleCaptureDesktopAudio = useCallback(
+    async (channelId?: string) => {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        showNotice('Seu navegador não suporta captura de áudio do desktop.', 'error');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+        });
+        const gotAudio = attachDesktopAudioToChannel(stream, channelId);
+        // Stop video track immediately if we only wanted desktop audio
+        stream.getVideoTracks().forEach((t) => t.stop());
+        if (gotAudio) {
+          showNotice('Áudio do desktop habilitado e conectado ao mixer A/V!', 'success');
+        } else {
+          showNotice('Nenhum áudio foi compartilhado. Marque "Compartilhar áudio" no navegador.', 'error');
+        }
+      } catch {
+        showNotice('Captura de áudio do desktop cancelada.', 'info');
+      }
+    },
+    [attachDesktopAudioToChannel, showNotice]
   );
 
   const connectMicChannel = useCallback(
@@ -871,6 +1205,43 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const handleBindSlidesFiles = (sourceId: string, files: FileList) => {
+    const promises = Array.from(files).map(
+      (file) =>
+        new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsDataURL(file);
+        })
+    );
+    void Promise.all(promises).then((urls) => {
+      const imgs = urls.map((u) => {
+        const i = new Image();
+        i.src = u;
+        return i;
+      });
+      mediaAssetsRef.current.slides.set(sourceId, imgs);
+      setScenes((prev) =>
+        prev.map((sc) => ({
+          ...sc,
+          sources: sc.sources.map((src) =>
+            src.id === sourceId && src.slideshowConfig
+              ? {
+                  ...src,
+                  slideshowConfig: {
+                    ...src.slideshowConfig,
+                    images: [...src.slideshowConfig.images, ...urls],
+                  },
+                }
+              : src
+          ),
+        }))
+      );
+      setConnectedSourceIds((prev) => new Set(prev).add(sourceId));
+      showNotice(`${urls.length} imagem(ns) adicionada(s) aos slides.`, 'success');
+    });
+  };
+
   const handleBindVideoFile = async (sourceId: string, file: File) => {
     const url = URL.createObjectURL(file);
     const videoEl = document.createElement('video');
@@ -891,7 +1262,6 @@ export default function App() {
     );
     setConnectedSourceIds((prev) => new Set(prev).add(sourceId));
 
-    // Also route local video audio into a mixer channel if possible
     const captureFn = (videoEl as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
     if (captureFn) {
       const vidStream = captureFn.call(videoEl);
@@ -904,7 +1274,7 @@ export default function App() {
           kind: 'media_audio',
           isGlobal: false,
           linkedSourceId: sourceId,
-          volumeDb: -3,
+          volumeDb: -2,
           muted: false,
           pan: 0,
           sendToVirtualCam: settings.autoRouteNewAudioToVirtual,
@@ -917,10 +1287,9 @@ export default function App() {
         setConnectedChannelIds((prev) => new Set(prev).add(chId));
       }
     }
-    showNotice(`Vídeo carregado: ${file.name}`, 'success');
+    showNotice(`Mídia carregada: ${file.name}`, 'success');
   };
 
-  // Channel updates
   const handleUpdateChannel = (channelId: string, patch: Partial<AudioChannel>) => {
     setAudioChannels((prev) =>
       prev.map((ch) => (ch.id === channelId ? { ...ch, ...patch } : ch))
@@ -931,104 +1300,6 @@ export default function App() {
     setSettings((prev) => ({ ...prev, ...patch }));
   };
 
-  // Flagship feature: Virtual Camera WITH synchronized audio!
-  const handleToggleVirtualCam = async () => {
-    const engine = audioEngineRef.current!;
-    if (virtualCamActive) {
-      virtualCamStream?.getVideoTracks().forEach((t) => t.stop());
-      setVirtualCamStream(null);
-      setVirtualCamActive(false);
-      setVirtualCamElapsedSec(0);
-      await engine.setVirtualBusPlayback(false);
-      showNotice('Câmera Virtual A/V encerrada.', 'info');
-      return;
-    }
-
-    const canvas = programCanvasRef.current;
-    if (!canvas) return;
-    engine.ensureContext(settings.sampleRate);
-    const videoStream = canvas.captureStream(settings.fps);
-    const audioStream = engine.getVirtualAudioStream();
-
-    const combined = new MediaStream();
-    videoStream.getVideoTracks().forEach((t) => combined.addTrack(t));
-    audioStream?.getAudioTracks().forEach((t) => combined.addTrack(t));
-
-    await engine.setVirtualOutputDevice(settings.virtualAudioOutputDeviceId);
-    await engine.setVirtualBusPlayback(true);
-
-    setVirtualCamStream(combined);
-    setVirtualCamActive(true);
-    setVirtualCamElapsedSec(0);
-    showNotice(
-      `Câmera Virtual A/V iniciada com áudio roteado para: ${settings.virtualAudioOutputLabel}`,
-      'success'
-    );
-  };
-
-  // Recording with video + mixed audio bus
-  const handleToggleRecording = () => {
-    if (recordingActive && recorderRef.current) {
-      recorderRef.current.stop();
-      setRecordingActive(false);
-      return;
-    }
-
-    const canvas = programCanvasRef.current;
-    const engine = audioEngineRef.current;
-    if (!canvas || !engine) return;
-
-    engine.ensureContext(settings.sampleRate);
-    const videoStream = canvas.captureStream(settings.fps);
-    const recordAudioStream = engine.getRecordAudioStream();
-    const combined = new MediaStream();
-    videoStream.getVideoTracks().forEach((t) => combined.addTrack(t));
-    recordAudioStream?.getAudioTracks().forEach((t) => combined.addTrack(t));
-
-    const mimeCandidates = [
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm',
-    ];
-    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
-
-    try {
-      const recorder = new MediaRecorder(combined, mimeType ? { mimeType } : undefined);
-      recordChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(recordChunksRef.current, { type: mimeType || 'video/webm' });
-        const url = URL.createObjectURL(blob);
-        const durationSec = Math.max(1, Math.round((Date.now() - recordStartTimeRef.current) / 1000));
-        const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '-');
-        setRecordedClips((prev) => [
-          {
-            id: `clip_${Date.now()}`,
-            name: `StreamSync_${stamp}.webm`,
-            url,
-            sizeBytes: blob.size,
-            durationSec,
-            createdAt: new Date().toLocaleTimeString('pt-BR'),
-          },
-          ...prev,
-        ]);
-        showNotice('Gravação concluída com vídeo e áudio! Pronta para download.', 'success');
-      };
-
-      recordStartTimeRef.current = Date.now();
-      recorderRef.current = recorder;
-      recorder.start(500);
-      setRecordingElapsedSec(0);
-      setRecordingActive(true);
-      showNotice('Gravação iniciada (vídeo + mixagem de áudio).', 'info');
-    } catch {
-      showNotice('Não foi possível iniciar a gravação neste navegador.', 'error');
-    }
-  };
-
-  // Picture-in-Picture popout window (great for sharing directly in Zoom/Meet)
   const handleOpenPip = async () => {
     const canvas = programCanvasRef.current;
     const vid = pipVideoRef.current;
@@ -1040,45 +1311,46 @@ export default function App() {
       }
       vid.srcObject = canvas.captureStream(settings.fps);
       await vid.play();
-      if (vid.requestPictureInPicture) {
-        await vid.requestPictureInPicture();
-      } else {
-        setShowVirtualPreview(true);
-      }
+      if (vid.requestPictureInPicture) await vid.requestPictureInPicture();
+      else setShowVirtualPreview(true);
     } catch {
       setShowVirtualPreview(true);
     }
   };
 
-  const handleActivateFirstCamera = () => {
-    const camSrc = editableScene.sources.find((s) => s.kind === 'webcam');
-    if (camSrc) void bindCameraStream(camSrc.id, camSrc.deviceId, camSrc.deviceLabel);
-  };
-
-  const handleActivateFirstScreen = () => {
-    const scrSrc = editableScene.sources.find((s) => s.kind === 'screen');
-    if (scrSrc) void bindScreenStream(scrSrc.id);
-  };
-
   const handleResetWorkspace = () => {
+    activeStreamsRef.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    activeStreamsRef.current.clear();
+    mediaAssetsRef.current.videos.clear();
+    mediaAssetsRef.current.images.clear();
+    mediaAssetsRef.current.slides.clear();
+    setConnectedSourceIds(new Set());
+    setConnectedChannelIds(new Set());
     setScenes(DEFAULT_SCENES);
     setActiveSceneId(DEFAULT_SCENES[0].id);
-    setPreviewSceneId(DEFAULT_SCENES[1].id);
+    setPreviewSceneId(DEFAULT_SCENES[0].id);
     setAudioChannels(DEFAULT_AUDIO_CHANNELS);
     setSettings(DEFAULT_SETTINGS);
     setSelectedSourceId(null);
-    setShowSettings(false);
-    showNotice('Cenas e configurações padrão restauradas.', 'info');
+    showNotice('Estúdio limpo com Cena 1 vazia e Áudio do desktop habilitado.', 'info');
   };
 
+  const rootBg =
+    settings.theme === 'grafite'
+      ? 'bg-[#0e0f12]'
+      : settings.theme === 'meia-noite'
+      ? 'bg-[#080c14]'
+      : 'bg-[#0b0d10]';
+
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0b0d10] text-[#eef0f4]">
-      {/* Hidden video element for PiP output */}
+    <div
+      className={`flex flex-col h-screen w-screen overflow-hidden ${rootBg} text-[#eef0f4]`}
+      style={{ fontSize: `${Math.max(12, Math.round(settings.fontScale * 1.35))}px` }}
+    >
       <video ref={pipVideoRef} muted playsInline className="hidden" />
 
-      {/* Clean 3-zone Top Header */}
+      {/* Top Bar */}
       <header className="flex items-center justify-between gap-8 px-4 h-12 border-b border-[#232833] bg-[#0f1217] shrink-0">
-        {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => setActiveTab('studio')}
@@ -1087,7 +1359,6 @@ export default function App() {
           StreamSync
         </button>
 
-        {/* Zone 2: Navigation Links */}
         <nav className="flex items-center gap-6 text-[13px] font-medium overflow-x-auto">
           {[
             { id: 'studio' as ActiveTab, label: 'Estúdio' },
@@ -1109,7 +1380,6 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
         <div className="flex items-center gap-2 shrink-0">
           {virtualCamActive && (
             <button
@@ -1124,7 +1394,7 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={handleToggleVirtualCam}
+            onClick={() => void handleToggleVirtualCam()}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               virtualCamActive
                 ? 'bg-[#dc2626] hover:bg-[#ef4444] text-white'
@@ -1140,7 +1410,6 @@ export default function App() {
       {/* Main Workspace */}
       {activeTab === 'studio' && (
         <main className="flex-1 flex flex-col gap-2.5 p-2.5 min-h-0 overflow-y-auto lg:overflow-hidden">
-          {/* Upper stage: Scenes/Sources + Canvas Viewport */}
           <div className="flex-1 flex flex-col lg:flex-row gap-2.5 min-h-0">
             <ScenesSourcesPanel
               scenes={scenes}
@@ -1175,24 +1444,33 @@ export default function App() {
               virtualCamActive={virtualCamActive}
               resolutionWidth={settings.resolutionWidth}
               resolutionHeight={settings.resolutionHeight}
+              snapEnabled={settings.snapEnabled}
+              snapSensitivityPx={settings.snapSensitivityPx}
+              snapToScreenEdges={settings.snapToScreenEdges}
+              snapToOtherSources={settings.snapToOtherSources}
+              accessibility={settings.accessibility}
               onUpdateSourceTransform={handleUpdateSourceTransform}
               onTransitionToProgram={() => triggerSceneTransition(previewSceneId)}
               onCutToProgram={() => triggerSceneTransition(previewSceneId, true)}
-              onActivateCamera={handleActivateFirstCamera}
-              onActivateScreen={handleActivateFirstScreen}
+              onActivateCamera={() => {
+                const cam = editableScene.sources.find((s) => s.kind === 'webcam');
+                if (cam) void bindCameraStream(cam.id, cam.deviceId, cam.deviceLabel);
+              }}
+              onActivateCapture={(surface) => {
+                const cap = editableScene.sources.find(
+                  (s) => s.kind === 'monitor' || s.kind === 'window' || s.kind === 'game' || s.kind === 'screen'
+                );
+                if (cap) void bindCaptureStream(cap.id, surface);
+              }}
               onOpenSourceProps={(src) => setEditingSourceId(src.id)}
               onOpenSourceFilters={(src) => {
-                if (src.audioChannelId) {
-                  setEditingFilterChannelId(src.audioChannelId);
-                } else {
-                  setEditingSourceId(src.id);
-                }
+                if (src.audioChannelId) setEditingFilterChannelId(src.audioChannelId);
+                else setEditingSourceId(src.id);
               }}
               onOpenPip={handleOpenPip}
             />
           </div>
 
-          {/* Lower dock: Audio Mixer + Transitions + Controls */}
           <div className="flex flex-col lg:flex-row gap-2.5 shrink-0 lg:h-[246px]">
             <AudioMixerPanel
               channels={audioChannels}
@@ -1204,12 +1482,14 @@ export default function App() {
               masterVirtualGainDb={settings.masterVirtualGainDb}
               masterVirtualMuted={settings.masterVirtualMuted}
               virtualOutputLabel={settings.virtualAudioOutputLabel}
+              accessibility={settings.accessibility}
               onChangeViewMode={(mode) => handleUpdateSettings({ mixerViewMode: mode })}
               onUpdateChannel={handleUpdateChannel}
               onUpdateMasterVirtual={(gainDb, muted) =>
                 handleUpdateSettings({ masterVirtualGainDb: gainDb, masterVirtualMuted: muted })
               }
               onConnectMicChannel={(ch) => void connectMicChannel(ch)}
+              onConnectDesktopChannel={(ch) => void handleCaptureDesktopAudio(ch.id)}
               onOpenChannelFilters={(ch) => setEditingFilterChannelId(ch.id)}
               onPlayChime={() => {
                 audioEngineRef.current?.playChimeToVirtualBus();
@@ -1227,13 +1507,13 @@ export default function App() {
               onChangeTransition={(type, durationMs) =>
                 handleUpdateSettings({ transitionType: type, transitionDurationMs: durationMs })
               }
-              onToggleVirtualCam={handleToggleVirtualCam}
+              onToggleVirtualCam={() => void handleToggleVirtualCam()}
               onToggleRecording={handleToggleRecording}
               onToggleStudioMode={() =>
                 handleUpdateSettings({ studioMode: !settings.studioMode })
               }
-              onOpenSettings={() => setShowSettings(true)}
-              onOpenVirtualCamSettings={() => setActiveTab('routing')}
+              onOpenSettings={() => setSettingsModalTab('geral')}
+              onOpenVirtualCamSettings={() => setSettingsModalTab('audio')}
               onDeleteClip={(clipId) => {
                 const target = recordedClips.find((c) => c.id === clipId);
                 if (target) URL.revokeObjectURL(target.url);
@@ -1263,7 +1543,7 @@ export default function App() {
             audioEngineRef.current?.playChimeToVirtualBus();
             showNotice('Tom de verificação enviado ao barramento A/V.', 'info');
           }}
-          onToggleVirtualCam={handleToggleVirtualCam}
+          onToggleVirtualCam={() => void handleToggleVirtualCam()}
         />
       )}
 
@@ -1272,7 +1552,7 @@ export default function App() {
           settings={settings}
           virtualCamActive={virtualCamActive}
           onGoToRouting={() => setActiveTab('routing')}
-          onToggleVirtualCam={handleToggleVirtualCam}
+          onToggleVirtualCam={() => void handleToggleVirtualCam()}
           onPlayChime={() => {
             audioEngineRef.current?.playChimeToVirtualBus();
             showNotice('Sinal de teste A/V enviado.', 'info');
@@ -1281,7 +1561,7 @@ export default function App() {
         />
       )}
 
-      {/* Quiet Footer displaying ONLY real live session metrics */}
+      {/* Footer with real live telemetry only */}
       <footer className="flex items-center justify-between gap-4 px-4 h-7 border-t border-[#232833] bg-[#0f1217] text-[11px] font-mono tabular text-[#8491a8] shrink-0 overflow-hidden">
         <div className="flex items-center gap-3 min-w-0 truncate">
           <span className={virtualCamActive ? 'text-[#60a5fa]' : ''}>
@@ -1309,7 +1589,7 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Notification Toast */}
+      {/* Toast */}
       {toast && (
         <div
           className={`fixed bottom-10 right-4 z-50 flex items-center gap-2 px-3.5 py-2 rounded border shadow-lg text-xs max-w-sm ${
@@ -1344,12 +1624,16 @@ export default function App() {
       {editingSource && (
         <SourcePropsModal
           source={editingSource}
+          allScenes={scenes}
+          currentSceneId={editableScene.id}
           videoDevices={videoDevices}
           audioInputDevices={audioInputDevices}
           onUpdate={(patch) => updateSource(editableScene.id, editingSource.id, patch)}
           onBindCameraDevice={(srcId, devId, label) => void bindCameraStream(srcId, devId, label)}
-          onBindScreen={(srcId) => void bindScreenStream(srcId)}
+          onBindCapture={(srcId, surface) => void bindCaptureStream(srcId, surface)}
+          onBindDesktopAudio={(src) => void handleCaptureDesktopAudio(src.audioChannelId)}
           onBindImageFile={handleBindImageFile}
+          onBindSlidesFiles={handleBindSlidesFiles}
           onBindVideoFile={(srcId, file) => void handleBindVideoFile(srcId, file)}
           onBindMicDevice={(src, devId, label) => {
             const linked = audioChannels.find((c) => c.id === src.audioChannelId);
@@ -1367,13 +1651,16 @@ export default function App() {
         />
       )}
 
-      {showSettings && (
-        <SettingsModal
+      {settingsModalTab && (
+        <ObsSettingsModal
           settings={settings}
-          outputDevices={audioOutputDevices}
-          onUpdate={handleUpdateSettings}
+          audioInputDevices={audioInputDevices}
+          audioOutputDevices={audioOutputDevices}
+          initialTab={settingsModalTab}
+          onApply={handleApplySettings}
+          onCaptureDesktopAudio={() => void handleCaptureDesktopAudio()}
           onResetWorkspace={handleResetWorkspace}
-          onClose={() => setShowSettings(false)}
+          onClose={() => setSettingsModalTab(null)}
         />
       )}
 

@@ -11,7 +11,12 @@ import {
   AlignJustify,
   Bell,
 } from 'lucide-react';
-import { AudioChannel, AudioMeterReading, MixerViewMode } from '../types/studio';
+import {
+  AccessibilityColors,
+  AudioChannel,
+  AudioMeterReading,
+  MixerViewMode,
+} from '../types/studio';
 import { formatDb } from '../utils/audioMath';
 import { VuMeter } from './VuMeter';
 
@@ -25,10 +30,12 @@ interface AudioMixerPanelProps {
   masterVirtualGainDb: number;
   masterVirtualMuted: boolean;
   virtualOutputLabel: string;
+  accessibility: AccessibilityColors;
   onChangeViewMode: (mode: MixerViewMode) => void;
   onUpdateChannel: (channelId: string, patch: Partial<AudioChannel>) => void;
   onUpdateMasterVirtual: (gainDb: number, muted: boolean) => void;
   onConnectMicChannel: (channel: AudioChannel) => void;
+  onConnectDesktopChannel: (channel: AudioChannel) => void;
   onOpenChannelFilters: (channel: AudioChannel) => void;
   onPlayChime: () => void;
   onOpenRoutingTab: () => void;
@@ -44,19 +51,27 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
   masterVirtualGainDb,
   masterVirtualMuted,
   virtualOutputLabel,
+  accessibility,
   onChangeViewMode,
   onUpdateChannel,
   onUpdateMasterVirtual,
   onConnectMicChannel,
+  onConnectDesktopChannel,
   onOpenChannelFilters,
   onPlayChime,
   onOpenRoutingTab,
 }) => {
   const visibleChannels = channels.filter((c) => !c.hidden);
+  const meterColors = accessibility.enabled
+    ? {
+        lowColor: accessibility.meterLow,
+        midColor: accessibility.meterMid,
+        highColor: accessibility.meterHigh,
+      }
+    : {};
 
   return (
     <section className="flex flex-col flex-[1.6] min-w-0 bg-[#12151b] border border-[#232833] rounded-md overflow-hidden">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#232833] bg-[#151921]">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-xs font-semibold text-[#eef0f4] tracking-wide whitespace-nowrap">
@@ -113,7 +128,6 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
         </div>
       </div>
 
-      {/* Channel strips */}
       {viewMode === 'vertical' ? (
         <div className="flex-1 flex items-stretch gap-2 p-2.5 overflow-x-auto min-h-[196px]">
           {visibleChannels.map((ch) => {
@@ -128,9 +142,8 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
             return (
               <div
                 key={ch.id}
-                className="flex flex-col w-[112px] shrink-0 bg-[#161a22] border border-[#232833] rounded p-2 gap-1.5"
+                className="flex flex-col w-[120px] shrink-0 bg-[#161a22] border border-[#232833] rounded p-2 gap-1.5"
               >
-                {/* Channel tag & name */}
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[10px] font-medium text-[#7f8ca3] truncate">
                     {ch.isGlobal ? 'Global' : 'Cena'}
@@ -145,13 +158,10 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-1 min-w-0">
-                  <span className="text-[11.5px] font-semibold text-[#eef0f4] truncate" title={ch.name}>
-                    {ch.name}
-                  </span>
-                </div>
+                <span className="text-[11.5px] font-semibold text-[#eef0f4] truncate" title={ch.name}>
+                  {ch.name}
+                </span>
 
-                {/* Readout or connect action */}
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[10.5px] font-mono tabular text-[#a1a9b8]">
                     {ch.muted ? 'Mudo' : formatDb(ch.volumeDb)}
@@ -167,9 +177,18 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                       Ativar
                     </button>
                   )}
+                  {ch.kind === 'desktop_audio' && !isConnected && (
+                    <button
+                      type="button"
+                      onClick={() => onConnectDesktopChannel(ch)}
+                      title="Capturar áudio do desktop / guia"
+                      className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2563eb]/20 hover:bg-[#2563eb]/40 text-[#93c5fd] text-[9.5px] font-medium transition-colors"
+                    >
+                      Capturar
+                    </button>
+                  )}
                 </div>
 
-                {/* Meter + vertical fader */}
                 <div className="flex-1 flex items-center justify-center gap-3 min-h-[76px] py-0.5">
                   <div className="h-[74px] w-4 flex items-center justify-center relative">
                     <input
@@ -193,10 +212,10 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     orientation="vertical"
                     showScale
                     className="h-[74px]"
+                    {...meterColors}
                   />
                 </div>
 
-                {/* Quick bus routing buttons */}
                 <div className="grid grid-cols-4 gap-1 pt-1 border-t border-[#232833]">
                   <button
                     type="button"
@@ -237,7 +256,7 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onUpdateChannel(ch.id, { sendToRecord: !ch.sendToRecord })}
-                    title="Incluir na gravação (.webm)"
+                    title="Incluir na gravação"
                     className={`flex items-center justify-center h-6 rounded border transition-colors ${
                       ch.sendToRecord
                         ? 'bg-[#311c1e] border-[#dc2626]/60 text-[#f87171]'
@@ -251,7 +270,7 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
             );
           })}
 
-          {/* Master Virtual Audio Bus strip */}
+          {/* Master Virtual Audio Bus */}
           <div className="flex flex-col w-[124px] shrink-0 bg-[#111929] border border-[#2563eb]/50 rounded p-2 gap-1.5 ml-auto">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-[#93c5fd]">Master A/V</span>
@@ -289,6 +308,7 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                 orientation="vertical"
                 showScale
                 className="h-[74px]"
+                {...meterColors}
               />
             </div>
 
@@ -336,6 +356,15 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                         Ativar Mic
                       </button>
                     )}
+                    {ch.kind === 'desktop_audio' && !isConnected && (
+                      <button
+                        type="button"
+                        onClick={() => onConnectDesktopChannel(ch)}
+                        className="px-1.5 py-0.5 rounded bg-[#2563eb]/20 hover:bg-[#2563eb]/40 text-[#93c5fd] text-[10px] font-medium transition-colors whitespace-nowrap"
+                      >
+                        Capturar Áudio
+                      </button>
+                    )}
                     <span className="text-[11px] font-mono tabular text-[#a1a9b8]">
                       {ch.muted ? 'Mudo' : formatDb(ch.volumeDb)}
                     </span>
@@ -344,7 +373,6 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onUpdateChannel(ch.id, { muted: !ch.muted })}
-                      title="Mudo"
                       className={`px-2 py-1 rounded border text-[10.5px] font-medium transition-colors ${
                         ch.muted
                           ? 'bg-[#36171a] border-[#dc2626]/60 text-[#f87171]'
@@ -356,7 +384,6 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onUpdateChannel(ch.id, { sendToVirtualCam: !ch.sendToVirtualCam })}
-                      title="Enviar para Câmera Virtual"
                       className={`px-2 py-1 rounded border text-[10.5px] font-medium transition-colors ${
                         ch.sendToVirtualCam
                           ? 'bg-[#162747] border-[#3b82f6]/70 text-[#60a5fa]'
@@ -368,7 +395,6 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onUpdateChannel(ch.id, { sendToMonitor: !ch.sendToMonitor })}
-                      title="Monitorar nos fones"
                       className={`px-2 py-1 rounded border text-[10.5px] font-medium transition-colors ${
                         ch.sendToMonitor
                           ? 'bg-[#142c1f] border-[#16a34a]/70 text-[#4ade80]'
@@ -380,7 +406,6 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenChannelFilters(ch)}
-                      title="Filtros e EQ"
                       className="p-1 rounded bg-[#1c222d] border border-[#2a313f] text-[#c2c8d4] hover:text-white"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -406,6 +431,7 @@ export const AudioMixerPanel: React.FC<AudioMixerPanelProps> = ({
                     muted={ch.muted}
                     orientation="horizontal"
                     className="w-44 sm:w-56 shrink-0"
+                    {...meterColors}
                   />
                 </div>
               </div>

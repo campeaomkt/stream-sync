@@ -1,26 +1,36 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Video,
   Monitor,
+  AppWindow,
+  Gamepad2,
   Mic,
   Volume2,
+  Volume1,
   Image as ImageIcon,
   Film,
   Type,
   Keyboard,
   Square,
   RotateCcw,
+  Presentation,
+  Layers,
+  Globe,
+  Sparkles,
+  Circle,
+  Search,
+  Trash2,
 } from 'lucide-react';
 import {
   AudioChannel,
   AudioFilters,
   MediaDeviceInfoSimple,
+  Scene,
   SceneSource,
   SourceKind,
-  StudioSettings,
 } from '../types/studio';
-import { formatDb, isLikelyVirtualCable } from '../utils/audioMath';
+import { formatDb } from '../utils/audioMath';
 import { DEFAULT_AUDIO_FILTERS } from '../utils/defaults';
 
 interface ModalFrameProps {
@@ -64,76 +74,239 @@ const ModalFrame: React.FC<ModalFrameProps> = ({
   </div>
 );
 
-/* 1. Add Source Modal */
+/* 1. Complete OBS-style Add Source Modal */
 interface AddSourceModalProps {
   onAdd: (kind: SourceKind) => void;
   onClose: () => void;
 }
 
-const SOURCE_OPTIONS: Array<{ kind: SourceKind; title: string; desc: string; icon: React.ReactNode }> = [
-  { kind: 'webcam', title: 'Dispositivo de vídeo (Câmera)', desc: 'Webcam USB ou integrada em tempo real', icon: <Video className="w-4 h-4" /> },
-  { kind: 'screen', title: 'Captura de tela / janela', desc: 'Compartilha tela ou aba com áudio opcional', icon: <Monitor className="w-4 h-4" /> },
-  { kind: 'microphone', title: 'Entrada de áudio (Microfone)', desc: 'Microfone, interface USB ou mesa de som', icon: <Mic className="w-4 h-4" /> },
-  { kind: 'virtual_keyboard', title: 'Teclado virtual', desc: 'Exibe teclas e atalhos pressionados ao vivo', icon: <Keyboard className="w-4 h-4" /> },
-  { kind: 'text', title: 'Texto / Legenda', desc: 'Título da aula, rodapé ou identificação', icon: <Type className="w-4 h-4" /> },
-  { kind: 'image', title: 'Imagem / Logotipo', desc: 'PNG, JPG ou WebP do seu computador', icon: <ImageIcon className="w-4 h-4" /> },
-  { kind: 'video', title: 'Arquivo de vídeo local', desc: 'MP4 ou WebM com áudio integrado ao mixer', icon: <Film className="w-4 h-4" /> },
-  { kind: 'color', title: 'Cor sólida / Gradiente', desc: 'Plano de fundo limpo para a cena', icon: <Square className="w-4 h-4" /> },
+const SOURCE_OPTIONS: Array<{
+  kind: SourceKind;
+  title: string;
+  desc: string;
+  icon: React.ReactNode;
+  highlight?: boolean;
+}> = [
+  {
+    kind: 'monitor',
+    title: 'Captura de monitor',
+    desc: 'Tela inteira do PC com opção de áudio do sistema',
+    icon: <Monitor className="w-4 h-4" />,
+    highlight: true,
+  },
+  {
+    kind: 'window',
+    title: 'Captura de janela',
+    desc: 'Compartilha a janela de um aplicativo específico',
+    icon: <AppWindow className="w-4 h-4" />,
+    highlight: true,
+  },
+  {
+    kind: 'game',
+    title: 'Captura de jogo',
+    desc: 'Captura janela ou tela em alta taxa de quadros',
+    icon: <Gamepad2 className="w-4 h-4" />,
+  },
+  {
+    kind: 'webcam',
+    title: 'Dispositivo de captura de vídeo',
+    desc: 'Webcam USB, câmera integrada ou placa de captura',
+    icon: <Video className="w-4 h-4" />,
+  },
+  {
+    kind: 'microphone',
+    title: 'Captura de entrada de áudio',
+    desc: 'Microfone, interface USB ou mesa de som',
+    icon: <Mic className="w-4 h-4" />,
+  },
+  {
+    kind: 'desktop_audio',
+    title: 'Captura de saída de áudio',
+    desc: 'Áudio do desktop / alto-falantes para o mixer',
+    icon: <Volume2 className="w-4 h-4" />,
+  },
+  {
+    kind: 'app_audio',
+    title: 'Captura de áudio de aplicativo',
+    desc: 'Captura o som isolado de uma aba ou programa',
+    icon: <Volume1 className="w-4 h-4" />,
+  },
+  {
+    kind: 'slideshow',
+    title: 'Apresentação de slides',
+    desc: 'Várias imagens com troca automática ou manual',
+    icon: <Presentation className="w-4 h-4" />,
+  },
+  {
+    kind: 'scene_ref',
+    title: 'Cena',
+    desc: 'Incorpora outra cena dentro da cena atual',
+    icon: <Layers className="w-4 h-4" />,
+  },
+  {
+    kind: 'color',
+    title: 'Cor',
+    desc: 'Fundo sólido ou gradiente personalizável',
+    icon: <Square className="w-4 h-4" />,
+  },
+  {
+    kind: 'image',
+    title: 'Imagem',
+    desc: 'PNG, JPG, WebP ou logotipo do seu computador',
+    icon: <ImageIcon className="w-4 h-4" />,
+  },
+  {
+    kind: 'video',
+    title: 'Mídia',
+    desc: 'Vídeo local (MP4 / WebM) com áudio integrado',
+    icon: <Film className="w-4 h-4" />,
+  },
+  {
+    kind: 'browser',
+    title: 'Navegador',
+    desc: 'Referência de URL ou guia web para sobreposição',
+    icon: <Globe className="w-4 h-4" />,
+  },
+  {
+    kind: 'text',
+    title: 'Texto (GDI+)',
+    desc: 'Título da aula, legenda ou lower-third',
+    icon: <Type className="w-4 h-4" />,
+  },
+  {
+    kind: 'virtual_keyboard',
+    title: 'Teclado virtual',
+    desc: 'Mostra teclas e atalhos pressionados ao vivo',
+    icon: <Keyboard className="w-4 h-4" />,
+  },
+  {
+    kind: 'glow',
+    title: 'Glow',
+    desc: 'Brilho colorido em volta de uma área da cena',
+    icon: <Sparkles className="w-4 h-4" />,
+  },
+  {
+    kind: 'shadow',
+    title: 'Shadow',
+    desc: 'Sombra suave para destacar janelas e câmeras',
+    icon: <Circle className="w-4 h-4" />,
+  },
+  {
+    kind: 'stroke',
+    title: 'Stroke',
+    desc: 'Moldura / contorno limpo sobre qualquer fonte',
+    icon: <Square className="w-4 h-4" />,
+  },
 ];
 
-export const AddSourceModal: React.FC<AddSourceModalProps> = ({ onAdd, onClose }) => (
-  <ModalFrame
-    title="Adicionar fonte"
-    subtitle="Escolha uma mídia para inserir na cena selecionada"
-    onClose={onClose}
-    maxWidth="max-w-xl"
-  >
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {SOURCE_OPTIONS.map((opt) => (
-        <button
-          key={opt.kind}
-          type="button"
-          onClick={() => onAdd(opt.kind)}
-          className="flex items-start gap-3 p-3 rounded bg-[#161a22] hover:bg-[#1e2430] border border-[#232833] hover:border-[#3b82f6]/60 text-left transition-colors"
-        >
-          <span className="p-2 rounded bg-[#1d2534] text-[#60a5fa] shrink-0">{opt.icon}</span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#eef0f4]">{opt.title}</p>
-            <p className="text-[11px] text-[#8491a8] mt-0.5 leading-snug">{opt.desc}</p>
-          </div>
-        </button>
-      ))}
-    </div>
-  </ModalFrame>
-);
+export const AddSourceModal: React.FC<AddSourceModalProps> = ({ onAdd, onClose }) => {
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return SOURCE_OPTIONS;
+    return SOURCE_OPTIONS.filter(
+      (o) => o.title.toLowerCase().includes(q) || o.desc.toLowerCase().includes(q)
+    );
+  }, [query]);
+
+  return (
+    <ModalFrame
+      title="Adicionar fonte"
+      subtitle="Escolha o tipo de fonte no estilo OBS para adicionar à cena atual"
+      onClose={onClose}
+      maxWidth="max-w-md"
+    >
+      <div className="space-y-2.5">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-[#6e7787] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filtrar fontes..."
+            className="w-full h-8 pl-8 pr-2.5 rounded bg-[#0e1116] border border-[#2a313f] text-xs text-[#eef0f4] focus:outline-none focus:border-[#3b82f6]"
+          />
+        </div>
+
+        <div className="flex flex-col divide-y divide-[#1e232e] border border-[#232833] rounded bg-[#151921] overflow-hidden">
+          {filtered.map((opt) => (
+            <button
+              key={opt.kind}
+              type="button"
+              onClick={() => onAdd(opt.kind)}
+              className={`flex items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[#2563eb] hover:text-white group ${
+                opt.highlight ? 'bg-[#192234]' : ''
+              }`}
+            >
+              <span
+                className={`shrink-0 ${
+                  opt.highlight ? 'text-[#60a5fa] group-hover:text-white' : 'text-[#c2c8d4] group-hover:text-white'
+                }`}
+              >
+                {opt.icon}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-[#eef0f4] group-hover:text-white truncate">
+                  {opt.title}
+                </p>
+                <p className="text-[11px] text-[#7f8ca3] group-hover:text-white/80 truncate">
+                  {opt.desc}
+                </p>
+              </div>
+            </button>
+          ))}
+          {filtered.length === 0 && (
+            <div className="px-3 py-6 text-center text-xs text-[#6e7787]">
+              Nenhuma fonte encontrada para "{query}".
+            </div>
+          )}
+        </div>
+      </div>
+    </ModalFrame>
+  );
+};
 
 /* 2. Source Properties Modal */
 interface SourcePropsModalProps {
   source: SceneSource;
+  allScenes: Scene[];
+  currentSceneId: string;
   videoDevices: MediaDeviceInfoSimple[];
   audioInputDevices: MediaDeviceInfoSimple[];
   onUpdate: (patch: Partial<SceneSource>) => void;
   onBindCameraDevice: (sourceId: string, deviceId: string, label: string) => void;
-  onBindScreen: (sourceId: string) => void;
+  onBindCapture: (sourceId: string, surface: 'monitor' | 'window' | 'browser' | 'any') => void;
+  onBindDesktopAudio: (source: SceneSource) => void;
   onBindVideoFile: (sourceId: string, file: File) => void;
   onBindImageFile: (sourceId: string, file: File) => void;
+  onBindSlidesFiles: (sourceId: string, files: FileList) => void;
   onBindMicDevice: (source: SceneSource, deviceId: string, label: string) => void;
   onClose: () => void;
 }
 
 export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
   source,
+  allScenes,
+  currentSceneId,
   videoDevices,
   audioInputDevices,
   onUpdate,
   onBindCameraDevice,
-  onBindScreen,
+  onBindCapture,
+  onBindDesktopAudio,
   onBindVideoFile,
   onBindImageFile,
+  onBindSlidesFiles,
   onBindMicDevice,
   onClose,
 }) => {
-  const isVisual = source.kind !== 'microphone' && source.kind !== 'desktop_audio';
+  const isVisual =
+    source.kind !== 'microphone' &&
+    source.kind !== 'desktop_audio' &&
+    source.kind !== 'app_audio';
+
+  const otherScenes = allScenes.filter((s) => s.id !== currentSceneId);
 
   return (
     <ModalFrame
@@ -152,7 +325,67 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
           />
         </div>
 
-        {/* Source-specific bindings */}
+        {/* Captura de monitor / janela / jogo */}
+        {(source.kind === 'monitor' ||
+          source.kind === 'window' ||
+          source.kind === 'game' ||
+          source.kind === 'screen') && (
+          <div className="space-y-2.5 p-3 rounded bg-[#161a22] border border-[#232833]">
+            <p className="text-[#c2c8d4] leading-relaxed">
+              {source.kind === 'monitor'
+                ? 'Selecione qual monitor inteiro deseja capturar. Marque "Compartilhar áudio do sistema" na janela do navegador para enviar o som do PC ao mixer.'
+                : source.kind === 'window'
+                ? 'Selecione a janela de aplicativo desejada (Zoom, PowerPoint, VS Code, navegador etc.).'
+                : 'Escolha a janela ou tela para captura de alta fluidez com áudio.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onBindCapture(
+                    source.id,
+                    source.kind === 'monitor'
+                      ? 'monitor'
+                      : source.kind === 'window'
+                      ? 'window'
+                      : 'any'
+                  )
+                }
+                className="px-3 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white font-medium transition-colors"
+              >
+                {source.kind === 'monitor'
+                  ? 'Capturar monitor'
+                  : source.kind === 'window'
+                  ? 'Capturar janela'
+                  : 'Selecionar captura'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onBindCapture(source.id, 'browser')}
+                className="px-3 py-1.5 rounded bg-[#1e2430] hover:bg-[#2a3242] border border-[#2f3849] text-[#e2e8f0] font-medium transition-colors"
+              >
+                Capturar guia (com áudio)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Áudio do desktop / aplicativo */}
+        {(source.kind === 'desktop_audio' || source.kind === 'app_audio') && (
+          <div className="space-y-2.5 p-3 rounded bg-[#161a22] border border-[#232833]">
+            <p className="text-[#c2c8d4] leading-relaxed">
+              Clique abaixo e marque <strong className="text-white">Compartilhar áudio</strong> no seletor do navegador para alimentar este canal diretamente no Mixer e na Câmera Virtual A/V.
+            </p>
+            <button
+              type="button"
+              onClick={() => onBindDesktopAudio(source)}
+              className="px-3 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white font-medium transition-colors"
+            >
+              Capturar áudio agora
+            </button>
+          </div>
+        )}
+
         {source.kind === 'webcam' && (
           <div className="space-y-2 p-3 rounded bg-[#161a22] border border-[#232833]">
             <label className="text-[#eef0f4] font-medium block">Dispositivo de câmera</label>
@@ -173,25 +406,12 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
             </select>
             <button
               type="button"
-              onClick={() => onBindCameraDevice(source.id, source.deviceId || '', source.deviceLabel || 'Câmera')}
+              onClick={() =>
+                onBindCameraDevice(source.id, source.deviceId || '', source.deviceLabel || 'Câmera')
+              }
               className="px-3 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white font-medium transition-colors"
             >
               Iniciar / Reiniciar câmera
-            </button>
-          </div>
-        )}
-
-        {source.kind === 'screen' && (
-          <div className="space-y-2 p-3 rounded bg-[#161a22] border border-[#232833]">
-            <p className="text-[#c2c8d4]">
-              Ao escolher uma guia ou tela inteira, marque <strong className="text-white">Compartilhar áudio</strong> para enviar o som do sistema direto para o mixer.
-            </p>
-            <button
-              type="button"
-              onClick={() => onBindScreen(source.id)}
-              className="px-3 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white font-medium transition-colors"
-            >
-              Escolher tela / janela
             </button>
           </div>
         )}
@@ -216,7 +436,9 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
             </select>
             <button
               type="button"
-              onClick={() => onBindMicDevice(source, source.deviceId || '', source.deviceLabel || 'Microfone')}
+              onClick={() =>
+                onBindMicDevice(source, source.deviceId || '', source.deviceLabel || 'Microfone')
+              }
               className="px-3 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white font-medium transition-colors"
             >
               Conectar microfone
@@ -238,6 +460,200 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
             />
           </div>
         )}
+
+        {source.kind === 'slideshow' && source.slideshowConfig && (
+          <div className="space-y-3 p-3 rounded bg-[#161a22] border border-[#232833]">
+            <div className="space-y-1">
+              <label className="text-[#eef0f4] font-medium block">
+                Adicionar imagens (selecione várias)
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onBindSlidesFiles(source.id, e.target.files);
+                  }
+                }}
+                className="text-xs text-[#a1a9b8] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-[#2563eb] file:text-white file:text-xs file:cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[#a1a9b8]">
+              <span>Slides carregados: {source.slideshowConfig.images.length}</span>
+              {source.slideshowConfig.images.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate({
+                      slideshowConfig: {
+                        ...source.slideshowConfig!,
+                        images: [],
+                        currentIndex: 0,
+                      },
+                    })
+                  }
+                  className="flex items-center gap-1 text-[#f87171] hover:text-[#fca5a5]"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Limpar slides
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[#a1a9b8]">Intervalo (seg)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={source.slideshowConfig.intervalSec}
+                  onChange={(e) =>
+                    onUpdate({
+                      slideshowConfig: {
+                        ...source.slideshowConfig!,
+                        intervalSec: Math.max(1, Number(e.target.value) || 5),
+                      },
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] font-mono tabular text-[#eef0f4]"
+                />
+              </div>
+              <label className="flex items-center gap-2 pt-5 text-[#c2c8d4] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={source.slideshowConfig.autoPlay}
+                  onChange={(e) =>
+                    onUpdate({
+                      slideshowConfig: {
+                        ...source.slideshowConfig!,
+                        autoPlay: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                Troca automática
+              </label>
+            </div>
+          </div>
+        )}
+
+        {source.kind === 'scene_ref' && (
+          <div className="space-y-2 p-3 rounded bg-[#161a22] border border-[#232833]">
+            <label className="text-[#eef0f4] font-medium block">Cena incorporada</label>
+            <select
+              value={source.refSceneId ?? ''}
+              onChange={(e) => onUpdate({ refSceneId: e.target.value })}
+              className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
+            >
+              <option value="">Selecione outra cena...</option>
+              {otherScenes.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.name}
+                </option>
+              ))}
+            </select>
+            {otherScenes.length === 0 && (
+              <p className="text-[11px] text-[#7f8ca3]">
+                Crie uma segunda cena no painel Cenas para incorporá-la aqui.
+              </p>
+            )}
+          </div>
+        )}
+
+        {source.kind === 'browser' && source.browserConfig && (
+          <div className="space-y-2.5 p-3 rounded bg-[#161a22] border border-[#232833]">
+            <div className="space-y-1">
+              <label className="text-[#a1a9b8]">URL de referência</label>
+              <input
+                type="url"
+                value={source.browserConfig.url}
+                placeholder="https://..."
+                onChange={(e) =>
+                  onUpdate({
+                    browserConfig: { ...source.browserConfig!, url: e.target.value },
+                  })
+                }
+                className="w-full h-8 px-2.5 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[#a1a9b8]">Rótulo</label>
+              <input
+                type="text"
+                value={source.browserConfig.label}
+                onChange={(e) =>
+                  onUpdate({
+                    browserConfig: { ...source.browserConfig!, label: e.target.value },
+                  })
+                }
+                className="w-full h-8 px-2.5 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
+              />
+            </div>
+          </div>
+        )}
+
+        {(source.kind === 'glow' || source.kind === 'shadow' || source.kind === 'stroke') &&
+          source.effectConfig && (
+            <div className="space-y-3 p-3 rounded bg-[#161a22] border border-[#232833]">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[#a1a9b8]">Cor</label>
+                  <input
+                    type="color"
+                    value={source.effectConfig.color}
+                    onChange={(e) =>
+                      onUpdate({
+                        effectConfig: { ...source.effectConfig!, color: e.target.value },
+                      })
+                    }
+                    className="w-full h-8 rounded bg-[#0b0d10] border border-[#2a313f] cursor-pointer"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[#a1a9b8]">Espessura / Alcance</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={80}
+                    value={source.effectConfig.spread}
+                    onChange={(e) =>
+                      onUpdate({
+                        effectConfig: {
+                          ...source.effectConfig!,
+                          spread: Math.max(2, Math.min(80, Number(e.target.value) || 12)),
+                        },
+                      })
+                    }
+                    className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] font-mono tabular text-[#eef0f4]"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[#a1a9b8]">
+                  <span>Intensidade</span>
+                  <span className="font-mono tabular">{source.effectConfig.intensity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={source.effectConfig.intensity}
+                  onChange={(e) =>
+                    onUpdate({
+                      effectConfig: {
+                        ...source.effectConfig!,
+                        intensity: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="studio-slider w-full"
+                />
+              </div>
+            </div>
+          )}
 
         {source.kind === 'video' && (
           <div className="space-y-2 p-3 rounded bg-[#161a22] border border-[#232833]">
@@ -382,7 +798,6 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
           </div>
         )}
 
-        {/* Visual Transform controls */}
         {isVisual && (
           <div className="space-y-3 pt-2 border-t border-[#232833]">
             <p className="text-[#eef0f4] font-medium">Aparência e transformação</p>
@@ -455,7 +870,7 @@ export const SourcePropsModal: React.FC<SourcePropsModalProps> = ({
                   onUpdate({ transform: { ...source.transform, flipX: e.target.checked } })
                 }
               />
-              Espelhar horizontalmente (útil para webcam)
+              Espelhar horizontalmente
             </label>
           </div>
         )}
@@ -516,7 +931,6 @@ export const AudioFiltersModal: React.FC<AudioFiltersModalProps> = ({
           </label>
         </div>
 
-        {/* 3-Band EQ */}
         <div className="p-3 rounded bg-[#161a22] border border-[#232833] space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[#eef0f4]">Equalizador de 3 bandas</span>
@@ -553,7 +967,6 @@ export const AudioFiltersModal: React.FC<AudioFiltersModalProps> = ({
           ))}
         </div>
 
-        {/* Pan & Sync delay */}
         <div className="p-3 rounded bg-[#161a22] border border-[#232833] space-y-3">
           <div className="space-y-1">
             <div className="flex justify-between text-[#a1a9b8]">
@@ -591,9 +1004,6 @@ export const AudioFiltersModal: React.FC<AudioFiltersModalProps> = ({
               onChange={(e) => updateFilters({ delayMs: Number(e.target.value) })}
               className="studio-slider w-full"
             />
-            <p className="text-[11px] text-[#6e7787]">
-              Atrasa este canal em milissegundos para alinhar a voz com a câmera virtual ou tela compartilhada.
-            </p>
           </div>
         </div>
 
@@ -618,118 +1028,7 @@ export const AudioFiltersModal: React.FC<AudioFiltersModalProps> = ({
   );
 };
 
-/* 4. Studio Settings Modal */
-interface SettingsModalProps {
-  settings: StudioSettings;
-  outputDevices: MediaDeviceInfoSimple[];
-  onUpdate: (patch: Partial<StudioSettings>) => void;
-  onResetWorkspace: () => void;
-  onClose: () => void;
-}
-
-export const SettingsModal: React.FC<SettingsModalProps> = ({
-  settings,
-  outputDevices,
-  onUpdate,
-  onResetWorkspace,
-  onClose,
-}) => (
-  <ModalFrame
-    title="Configurações do StreamSync"
-    subtitle="Resolução de saída, taxa de quadros e destino do barramento de áudio virtual"
-    onClose={onClose}
-  >
-    <div className="space-y-4 text-xs">
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <label className="text-[#a1a9b8]">Resolução da cena</label>
-          <select
-            value={`${settings.resolutionWidth}x${settings.resolutionHeight}`}
-            onChange={(e) => {
-              const [w, h] = e.target.value.split('x').map(Number);
-              onUpdate({ resolutionWidth: w, resolutionHeight: h });
-            }}
-            className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
-          >
-            <option value="1280x720">1280 × 720 (HD 720p)</option>
-            <option value="1920x1080">1920 × 1080 (Full HD)</option>
-            <option value="854x480">854 × 480 (SD leve)</option>
-          </select>
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-[#a1a9b8]">Taxa de quadros (FPS)</label>
-          <select
-            value={settings.fps}
-            onChange={(e) => onUpdate({ fps: Number(e.target.value) as 30 | 60 })}
-            className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
-          >
-            <option value={30}>30 FPS (Estável)</option>
-            <option value={60}>60 FPS (Fluido)</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        <label className="text-[#a1a9b8]">Destino padrão de áudio virtual (Meet/Zoom)</label>
-        <select
-          value={settings.virtualAudioOutputDeviceId}
-          onChange={(e) => {
-            const dev = outputDevices.find((d) => d.deviceId === e.target.value);
-            onUpdate({
-              virtualAudioOutputDeviceId: e.target.value,
-              virtualAudioOutputLabel: dev?.label || 'Saída padrão do sistema',
-            });
-          }}
-          className="w-full h-8 px-2 rounded bg-[#0b0d10] border border-[#2a313f] text-[#eef0f4]"
-        >
-          <option value="default">Saída padrão do sistema</option>
-          {outputDevices
-            .filter((d) => d.deviceId !== 'default')
-            .map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || `Saída ${d.deviceId.slice(0, 6)}`}
-                {isLikelyVirtualCable(d.label) ? ' (Cabo Virtual)' : ''}
-              </option>
-            ))}
-        </select>
-      </div>
-
-      <div className="space-y-2 p-3 rounded bg-[#161a22] border border-[#232833]">
-        <label className="flex items-center gap-2 text-[#e2e8f0] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={settings.autoRouteNewAudioToVirtual}
-            onChange={(e) => onUpdate({ autoRouteNewAudioToVirtual: e.target.checked })}
-          />
-          Rotear novas fontes de áudio automaticamente para a Câmera Virtual
-        </label>
-        <p className="text-[11px] text-[#6e7787] pl-5">
-          Garante que microfones, vídeos ou capturas de tela adicionadas sejam ouvidos imediatamente nas chamadas.
-        </p>
-      </div>
-
-      <div className="flex items-center justify-between pt-2 border-t border-[#232833]">
-        <button
-          type="button"
-          onClick={onResetWorkspace}
-          className="text-xs text-[#f87171] hover:text-[#fca5a5]"
-        >
-          Restaurar cenas padrão
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-4 py-1.5 rounded bg-[#2563eb] hover:bg-[#3b82f6] text-white text-xs font-medium transition-colors"
-        >
-          Salvar e fechar
-        </button>
-      </div>
-    </div>
-  </ModalFrame>
-);
-
-/* 5. Virtual Camera Live A/V Verification Preview Modal (optional quick check) */
+/* 4. Virtual Camera Live A/V Verification Preview Modal */
 interface VirtualCamPreviewModalProps {
   stream: MediaStream | null;
   outputLabel: string;

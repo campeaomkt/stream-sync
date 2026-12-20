@@ -3,6 +3,7 @@ import { Scene, SceneSource, TransitionType } from '../types/studio';
 export interface MediaAssetCache {
   videos: Map<string, HTMLVideoElement>;
   images: Map<string, HTMLImageElement>;
+  slides: Map<string, HTMLImageElement[]>;
 }
 
 const KEYBOARD_ROWS: string[][] = [
@@ -77,18 +78,17 @@ function drawPlaceholder(
   subtitle: string
 ) {
   const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-  grad.addColorStop(0, '#121826');
-  grad.addColorStop(1, '#1a2335');
+  grad.addColorStop(0, '#10151f');
+  grad.addColorStop(1, '#182030');
   ctx.fillStyle = grad;
   ctx.fillRect(x, y, w, h);
 
-  // Subtle geometric frame lines
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(x + 12, y + 12, Math.max(0, w - 24), Math.max(0, h - 24));
+  ctx.strokeRect(x + 10, y + 10, Math.max(0, w - 20), Math.max(0, h - 20));
 
   const titleSize = Math.max(12, Math.min(26, w * 0.032));
-  const subSize = Math.max(10, Math.min(15, w * 0.02));
+  const subSize = Math.max(10, Math.min(15, w * 0.019));
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -115,7 +115,6 @@ function drawVirtualKeyboard(
   const showHistory = source.keyboardConfig?.showKeyHistory ?? true;
   const label = source.keyboardConfig?.label ?? 'Teclado virtual';
 
-  // Panel background
   ctx.fillStyle =
     theme === 'light'
       ? 'rgba(241, 245, 249, 0.94)'
@@ -137,7 +136,7 @@ function drawVirtualKeyboard(
     const historyText = recentKeys.length > 0 ? recentKeys.slice(-8).join('  ·  ') : 'Pressione teclas no teclado';
     ctx.textAlign = 'right';
     ctx.font = `500 ${Math.max(10, headerH * 0.5)}px "JetBrains Mono", monospace`;
-    ctx.fillStyle = recentKeys.length > 0 ? (theme === 'light' ? '#1d4ed8' : '#60a5fa') : theme === 'light' ? '#64748b' : '#64748b';
+    ctx.fillStyle = recentKeys.length > 0 ? (theme === 'light' ? '#1d4ed8' : '#60a5fa') : '#64748b';
     ctx.fillText(historyText, x + w - pad, y + headerH * 0.55);
   }
 
@@ -168,18 +167,10 @@ function drawVirtualKeyboard(
         ctx.stroke();
       } else {
         ctx.fillStyle =
-          theme === 'light'
-            ? '#ffffff'
-            : theme === 'blue'
-            ? '#162c52'
-            : '#1c2330';
+          theme === 'light' ? '#ffffff' : theme === 'blue' ? '#162c52' : '#1c2330';
         ctx.fill();
         ctx.strokeStyle =
-          theme === 'light'
-            ? '#cbd5e1'
-            : theme === 'blue'
-            ? '#24427a'
-            : '#2c3547';
+          theme === 'light' ? '#cbd5e1' : theme === 'blue' ? '#24427a' : '#2c3547';
         ctx.lineWidth = 1;
         ctx.stroke();
       }
@@ -207,7 +198,7 @@ function drawTextOverlay(
   const cfg = source.textConfig ?? {
     text: source.name,
     subtitle: '',
-    fontSize: 24,
+    fontSize: 28,
     textColor: '#ffffff',
     bgColor: 'rgba(11,13,16,0.75)',
     align: 'left' as const,
@@ -216,7 +207,7 @@ function drawTextOverlay(
   ctx.fillStyle = cfg.bgColor;
   ctx.fillRect(x, y, w, h);
 
-  const scaleFactor = Math.max(0.5, Math.min(1.4, w / 420));
+  const scaleFactor = Math.max(0.5, Math.min(1.6, w / 420));
   const titleSize = Math.round(cfg.fontSize * scaleFactor);
   const subSize = Math.max(11, Math.round(titleSize * 0.58));
   const padX = Math.max(12, w * 0.045);
@@ -237,6 +228,10 @@ function drawTextOverlay(
   }
 }
 
+function isAudioOnlyKind(kind: SceneSource['kind']): boolean {
+  return kind === 'microphone' || kind === 'desktop_audio' || kind === 'app_audio';
+}
+
 export function renderSceneToContext(
   ctx: CanvasRenderingContext2D,
   scene: Scene,
@@ -244,22 +239,62 @@ export function renderSceneToContext(
   height: number,
   assets: MediaAssetCache,
   pressedKeys: Set<string>,
-  recentKeys: string[]
+  recentKeys: string[],
+  allScenes: Scene[] = [],
+  visitedSceneIds: Set<string> = new Set(),
+  nowMs: number = performance.now()
 ): void {
-  // Base black canvas
-  ctx.fillStyle = '#07090c';
+  // Clean OBS black base canvas
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, width, height);
+
+  if (visitedSceneIds.has(scene.id)) return;
+  const nextVisited = new Set(visitedSceneIds);
+  nextVisited.add(scene.id);
 
   const scale = width / 1280;
 
   for (const source of scene.sources) {
-    if (!source.visible || source.kind === 'microphone' || source.kind === 'desktop_audio') continue;
+    if (!source.visible || isAudioOnlyKind(source.kind)) continue;
 
     const x = source.transform.x * width;
     const y = source.transform.y * height;
     const w = source.transform.w * width;
     const h = source.transform.h * height;
     const radius = source.transform.borderRadius * scale;
+
+    // Effect overlays draw around the frame outside standard clip
+    if (source.kind === 'glow' || source.kind === 'shadow' || source.kind === 'stroke') {
+      const cfg = source.effectConfig ?? {
+        color: source.kind === 'shadow' ? '#000000' : '#3b82f6',
+        intensity: 65,
+        spread: 18,
+      };
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, source.transform.opacity));
+      if (source.kind === 'glow') {
+        ctx.shadowColor = cfg.color;
+        ctx.shadowBlur = cfg.spread * scale * 2;
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = Math.max(2, (cfg.intensity / 100) * 6 * scale);
+        drawRoundedRect(ctx, x, y, w, h, radius);
+        ctx.stroke();
+      } else if (source.kind === 'shadow') {
+        ctx.shadowColor = cfg.color;
+        ctx.shadowBlur = cfg.spread * scale * 1.8;
+        ctx.shadowOffsetY = Math.max(4, cfg.spread * 0.4 * scale);
+        ctx.fillStyle = `rgba(0,0,0,${Math.max(0.15, cfg.intensity / 140)})`;
+        drawRoundedRect(ctx, x, y, w, h, radius);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = Math.max(2, cfg.spread * 0.35 * scale);
+        drawRoundedRect(ctx, x, y, w, h, radius);
+        ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, source.transform.opacity));
@@ -293,24 +328,27 @@ export function renderSceneToContext(
         const vid = assets.videos.get(source.id);
         const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, false);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Clique em Ativar Câmera para iniciar');
+          drawPlaceholder(ctx, x, y, w, h, source.name, 'Abra Propriedades para escolher a câmera');
         }
         break;
       }
 
+      case 'monitor':
+      case 'window':
+      case 'game':
       case 'screen': {
         const vid = assets.videos.get(source.id);
         const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, true);
         if (!drew) {
-          drawPlaceholder(
-            ctx,
-            x,
-            y,
-            w,
-            h,
-            source.name,
-            'Clique em Compartilhar Tela (com áudio opcional)'
-          );
+          const hint =
+            source.kind === 'monitor'
+              ? 'Clique em Capturar Monitor para selecionar a tela'
+              : source.kind === 'window'
+              ? 'Clique em Capturar Janela para escolher o aplicativo'
+              : source.kind === 'game'
+              ? 'Clique em Capturar Jogo para selecionar janela/tela'
+              : 'Clique em Compartilhar Tela (com áudio opcional)';
+          drawPlaceholder(ctx, x, y, w, h, source.name, hint);
         }
         break;
       }
@@ -319,7 +357,7 @@ export function renderSceneToContext(
         const vid = assets.videos.get(source.id);
         const drew = vid && vid.readyState >= 2 && drawCoverMedia(ctx, vid, x, y, w, h, true);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Carregue um arquivo MP4 / WebM');
+          drawPlaceholder(ctx, x, y, w, h, source.name, 'Carregue um arquivo de vídeo em Propriedades');
         }
         break;
       }
@@ -328,8 +366,73 @@ export function renderSceneToContext(
         const img = assets.images.get(source.id);
         const drew = img && img.complete && img.naturalWidth > 0 && drawCoverMedia(ctx, img, x, y, w, h, false);
         if (!drew) {
-          drawPlaceholder(ctx, x, y, w, h, source.name, 'Selecione uma imagem nas propriedades');
+          drawPlaceholder(ctx, x, y, w, h, source.name, 'Selecione uma imagem em Propriedades');
         }
+        break;
+      }
+
+      case 'slideshow': {
+        const slides = assets.slides.get(source.id) ?? [];
+        const cfg = source.slideshowConfig;
+        if (slides.length > 0 && cfg) {
+          const idx = cfg.autoPlay
+            ? Math.floor(nowMs / Math.max(1000, cfg.intervalSec * 1000)) % slides.length
+            : cfg.currentIndex % slides.length;
+          const img = slides[idx];
+          if (!img || !drawCoverMedia(ctx, img, x, y, w, h, true)) {
+            drawPlaceholder(ctx, x, y, w, h, source.name, 'Carregando slide...');
+          }
+        } else {
+          drawPlaceholder(ctx, x, y, w, h, source.name, 'Adicione múltiplas imagens em Propriedades');
+        }
+        break;
+      }
+
+      case 'scene_ref': {
+        const target = allScenes.find((sc) => sc.id === source.refSceneId);
+        if (target && !nextVisited.has(target.id)) {
+          const off = document.createElement('canvas');
+          off.width = Math.max(2, Math.round(w));
+          off.height = Math.max(2, Math.round(h));
+          const offCtx = off.getContext('2d');
+          if (offCtx) {
+            renderSceneToContext(
+              offCtx,
+              target,
+              off.width,
+              off.height,
+              assets,
+              pressedKeys,
+              recentKeys,
+              allScenes,
+              nextVisited,
+              nowMs
+            );
+            ctx.drawImage(off, x, y, w, h);
+          }
+        } else {
+          drawPlaceholder(ctx, x, y, w, h, source.name, 'Escolha uma cena em Propriedades');
+        }
+        break;
+      }
+
+      case 'browser': {
+        const bcfg = source.browserConfig ?? {
+          url: '',
+          label: 'Fonte de Navegador',
+          bgColor: '#0f172a',
+        };
+        ctx.fillStyle = bcfg.bgColor || '#0f172a';
+        ctx.fillRect(x, y, w, h);
+        drawPlaceholder(
+          ctx,
+          x,
+          y,
+          w,
+          h,
+          bcfg.label || source.name,
+          bcfg.url ? `URL configurada: ${bcfg.url}` : 'Defina uma URL ou capture a guia do navegador'
+        );
         break;
       }
 
@@ -349,7 +452,6 @@ export function renderSceneToContext(
 
     ctx.restore();
 
-    // Draw border outside clip if configured
     if (source.transform.borderWidth > 0) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, source.transform.opacity));
@@ -366,13 +468,12 @@ export function renderTransitionFrame(
   ctx: CanvasRenderingContext2D,
   fromCanvas: HTMLCanvasElement,
   toCanvas: HTMLCanvasElement,
-  progress: number, // 0..1
+  progress: number,
   type: TransitionType,
   width: number,
   height: number
 ): void {
   const t = Math.max(0, Math.min(1, progress));
-  // Smooth ease-out cubic
   const eased = 1 - Math.pow(1 - t, 3);
 
   ctx.clearRect(0, 0, width, height);

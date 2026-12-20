@@ -1,13 +1,23 @@
 export type SourceKind =
-  | 'webcam'
+  | 'monitor'
+  | 'window'
+  | 'game'
   | 'screen'
+  | 'webcam'
   | 'microphone'
   | 'desktop_audio'
+  | 'app_audio'
+  | 'slideshow'
+  | 'scene_ref'
+  | 'color'
   | 'image'
   | 'video'
+  | 'browser'
   | 'text'
   | 'virtual_keyboard'
-  | 'color';
+  | 'glow'
+  | 'shadow'
+  | 'stroke';
 
 export type TransitionType = 'fade' | 'cut' | 'slide' | 'zoom';
 
@@ -47,6 +57,25 @@ export interface KeyboardOverlayConfig {
   label: string;
 }
 
+export interface SlideshowConfig {
+  images: string[]; // data URLs
+  intervalSec: number;
+  currentIndex: number;
+  autoPlay: boolean;
+}
+
+export interface BrowserSourceConfig {
+  url: string;
+  label: string;
+  bgColor: string;
+}
+
+export interface EffectOverlayConfig {
+  color: string;
+  intensity: number; // 0..100
+  spread: number; // px
+}
+
 export interface SceneSource {
   id: string;
   name: string;
@@ -54,15 +83,17 @@ export interface SceneSource {
   visible: boolean;
   locked: boolean;
   transform: SceneTransform;
-  // Device / asset bindings (non-serializable runtime streams stored separately)
   deviceId?: string;
   deviceLabel?: string;
-  imageUrl?: string; // data URL or object URL
+  imageUrl?: string;
   videoName?: string;
+  refSceneId?: string;
   textConfig?: TextOverlayConfig;
   colorConfig?: ColorSourceConfig;
   keyboardConfig?: KeyboardOverlayConfig;
-  // Link to an audio channel when the source produces audio
+  slideshowConfig?: SlideshowConfig;
+  browserConfig?: BrowserSourceConfig;
+  effectConfig?: EffectOverlayConfig;
   audioChannelId?: string;
 }
 
@@ -73,12 +104,12 @@ export interface Scene {
 }
 
 export interface AudioFilters {
-  noiseFilterEnabled: boolean; // 80Hz high-pass + gentle low-pass
-  compressorEnabled: boolean; // Voice limiter/compressor
-  eqLowDb: number; // -12..+12 dB (120Hz lowshelf)
-  eqMidDb: number; // -12..+12 dB (1kHz peaking)
-  eqHighDb: number; // -12..+12 dB (8kHz highshelf)
-  delayMs: number; // 0..500 ms lip-sync delay
+  noiseFilterEnabled: boolean;
+  compressorEnabled: boolean;
+  eqLowDb: number;
+  eqMidDb: number;
+  eqHighDb: number;
+  delayMs: number;
   echoCancellation: boolean;
   noiseSuppression: boolean;
   autoGainControl: boolean;
@@ -88,37 +119,124 @@ export interface AudioChannel {
   id: string;
   name: string;
   kind: 'microphone' | 'desktop_audio' | 'media_audio' | 'test_tone';
-  isGlobal: boolean; // Available across all scenes
+  isGlobal: boolean;
+  globalSlot?: 'desktop1' | 'desktop2' | 'mic1' | 'mic2' | 'mic3' | 'mic4';
   linkedSourceId?: string;
   deviceId?: string;
   deviceLabel?: string;
-  volumeDb: number; // -60 to +6 dB
+  volumeDb: number;
   muted: boolean;
-  pan: number; // -1 to +1
-  // Independent StreamSync routing buses
-  sendToVirtualCam: boolean; // THE key feature: sends audio with Virtual Camera to Meet/Zoom!
-  sendToMonitor: boolean; // Sends audio to user's headphones
-  sendToRecord: boolean; // Sends audio to MediaRecorder
+  pan: number;
+  sendToVirtualCam: boolean;
+  sendToMonitor: boolean;
+  sendToRecord: boolean;
   filters: AudioFilters;
   hidden?: boolean;
 }
 
+export interface GlobalAudioDeviceConfig {
+  desktop1: string; // 'default' | 'disabled' | deviceId
+  desktop2: string;
+  mic1: string;
+  mic2: string;
+  mic3: string;
+  mic4: string;
+}
+
+export interface HotkeyBindings {
+  startRecording: string;
+  stopRecording: string;
+  startVirtualCam: string;
+  stopVirtualCam: string;
+  toggleStudioMode: string;
+  toggleDesktopMute: string;
+  toggleMicMute: string;
+  triggerTransition: string;
+}
+
+export interface AccessibilityColors {
+  enabled: boolean;
+  sourceSelected: string;
+  sourceHover: string;
+  meterLow: string;
+  meterMid: string;
+  meterHigh: string;
+}
+
 export interface StudioSettings {
-  resolutionWidth: number;
-  resolutionHeight: number;
-  fps: 30 | 60;
-  transitionType: TransitionType;
-  transitionDurationMs: number;
-  studioMode: boolean;
+  // Geral
+  language: string;
+  confirmStartStream: boolean;
+  confirmStopStream: boolean;
+  confirmStopRecord: boolean;
+  autoRecordOnStream: boolean;
+  keepRecordingOnStreamStop: boolean;
+  snapEnabled: boolean;
+  snapSensitivityPx: number;
+  snapToScreenEdges: boolean;
+  snapToOtherSources: boolean;
+
+  // Aparência
+  theme: 'yami' | 'grafite' | 'meia-noite';
+  fontScale: number; // 10..13 (px base feel)
+  density: 'classica' | 'compacta' | 'normal' | 'confortavel';
+
+  // Transmissão
+  streamService: string;
+  streamServer: string;
+  streamKey: string;
+  ignoreServiceRecommendations: boolean;
+
+  // Saída
+  outputMode: 'simples' | 'avancado';
+  videoBitrateKbps: number;
+  audioBitrateKbps: number;
+  videoEncoder: 'vp9' | 'vp8' | 'h264';
+  audioEncoder: 'opus';
+  recordingQuality: 'same' | 'high' | 'indistinguishable';
+  recordingFormat: 'webm-vp9' | 'webm-vp8' | 'mp4';
+  recordingAudioTrack: number; // 1..6
+  filenamePattern: string; // e.g. %CCYY-%MM-%DD %hh-%mm-%ss
+  overwriteExisting: boolean;
+
+  // Áudio
+  sampleRate: 44100 | 48000;
+  audioChannelsMode: 'stereo' | 'mono';
+  globalAudio: GlobalAudioDeviceConfig;
+  meterDecayRate: 'fast' | 'medium' | 'slow';
+  peakMeterType: 'sample' | 'true';
   virtualAudioOutputDeviceId: string;
   virtualAudioOutputLabel: string;
   monitorOutputDeviceId: string;
   monitorOutputLabel: string;
   masterVirtualGainDb: number;
   masterVirtualMuted: boolean;
-  mixerViewMode: MixerViewMode;
   autoRouteNewAudioToVirtual: boolean;
-  sampleRate: 44100 | 48000;
+
+  // Vídeo
+  baseWidth: number;
+  baseHeight: number;
+  resolutionWidth: number;
+  resolutionHeight: number;
+  downscaleFilter: 'bilinear' | 'bicubic' | 'lanczos';
+  fps: 24 | 30 | 50 | 60;
+  colorRange: 'limited' | 'full';
+
+  // Atraso de transmissão
+  streamDelayEnabled: boolean;
+  streamDelaySec: number;
+
+  // UI
+  transitionType: TransitionType;
+  transitionDurationMs: number;
+  studioMode: boolean;
+  mixerViewMode: MixerViewMode;
+
+  // Teclas de atalho
+  hotkeys: HotkeyBindings;
+
+  // Acessibilidade
+  accessibility: AccessibilityColors;
 }
 
 export interface PersistedStudioState {

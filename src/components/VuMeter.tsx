@@ -9,6 +9,9 @@ interface VuMeterProps {
   orientation?: 'vertical' | 'horizontal';
   showScale?: boolean;
   className?: string;
+  lowColor?: string;
+  midColor?: string;
+  highColor?: string;
 }
 
 const SCALE_MARKS = [0, -12, -24, -36, -48, -60];
@@ -21,6 +24,9 @@ export const VuMeter: React.FC<VuMeterProps> = ({
   orientation = 'vertical',
   showScale = false,
   className = '',
+  lowColor = '#22c55e',
+  midColor = '#eab308',
+  highColor = '#dc2626',
 }) => {
   const pctL = muted ? 0 : dbToMeterPercent(leftDb);
   const pctR = muted ? 0 : dbToMeterPercent(rightDb);
@@ -40,10 +46,8 @@ export const VuMeter: React.FC<VuMeterProps> = ({
                 width: `${pct}%`,
                 background:
                   pct > 92
-                    ? '#dc2626'
-                    : pct > 75
-                    ? 'linear-gradient(to right, #16a34a 0%, #16a34a 72%, #eab308 88%, #dc2626 100%)'
-                    : 'linear-gradient(to right, #15803d 0%, #22c55e 100%)',
+                    ? highColor
+                    : `linear-gradient(to right, ${lowColor} 0%, ${lowColor} 66%, ${midColor} 84%, ${highColor} 100%)`,
               }}
             />
             {pctPeak > 2 && (
@@ -51,7 +55,7 @@ export const VuMeter: React.FC<VuMeterProps> = ({
                 className="absolute top-0 bottom-0 w-[2px]"
                 style={{
                   left: `calc(${Math.min(99, pctPeak)}% - 1px)`,
-                  backgroundColor: pctPeak > 94 ? '#ef4444' : '#e2e8f0',
+                  backgroundColor: pctPeak > 94 ? highColor : '#e2e8f0',
                 }}
               />
             )}
@@ -82,8 +86,7 @@ export const VuMeter: React.FC<VuMeterProps> = ({
               className="absolute bottom-0 left-0 right-0 transition-[height] duration-75"
               style={{
                 height: `${pct}%`,
-                background:
-                  'linear-gradient(to top, #15803d 0%, #22c55e 62%, #eab308 82%, #dc2626 98%)',
+                background: `linear-gradient(to top, ${lowColor} 0%, ${lowColor} 62%, ${midColor} 82%, ${highColor} 98%)`,
               }}
             />
             {pctPeak > 2 && (
@@ -91,7 +94,7 @@ export const VuMeter: React.FC<VuMeterProps> = ({
                 className="absolute left-0 right-0 h-[2px]"
                 style={{
                   bottom: `calc(${Math.min(98, pctPeak)}%)`,
-                  backgroundColor: pctPeak > 94 ? '#ef4444' : '#e2e8f0',
+                  backgroundColor: pctPeak > 94 ? highColor : '#e2e8f0',
                 }}
               />
             )}

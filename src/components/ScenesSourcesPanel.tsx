@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Eye, EyeOff, Lock, Unlock, Plus, Trash2, ArrowUp, ArrowDown, Copy, Settings2, Video, Monitor, Mic, Volume2, Image as ImageIcon, Film, Type, Keyboard, Square } from 'lucide-react';
+import { Eye, EyeOff, Lock, Unlock, Plus, Trash2, ArrowUp, ArrowDown, Copy, Settings2, Video, Monitor, AppWindow, Gamepad2, Mic, Volume2, Volume1, Image as ImageIcon, Film, Type, Keyboard, Square, Presentation, Layers, Globe, Sparkles, Circle } from 'lucide-react';
 import { Scene, SceneSource, SourceKind } from '../types/studio';
 
 interface ScenesSourcesPanelProps {
@@ -28,12 +28,25 @@ export function getSourceIcon(kind: SourceKind, className = 'w-3.5 h-3.5') {
   switch (kind) {
     case 'webcam':
       return <Video className={className} />;
+    case 'monitor':
     case 'screen':
       return <Monitor className={className} />;
+    case 'window':
+      return <AppWindow className={className} />;
+    case 'game':
+      return <Gamepad2 className={className} />;
     case 'microphone':
       return <Mic className={className} />;
     case 'desktop_audio':
       return <Volume2 className={className} />;
+    case 'app_audio':
+      return <Volume1 className={className} />;
+    case 'slideshow':
+      return <Presentation className={className} />;
+    case 'scene_ref':
+      return <Layers className={className} />;
+    case 'browser':
+      return <Globe className={className} />;
     case 'image':
       return <ImageIcon className={className} />;
     case 'video':
@@ -42,6 +55,11 @@ export function getSourceIcon(kind: SourceKind, className = 'w-3.5 h-3.5') {
       return <Type className={className} />;
     case 'virtual_keyboard':
       return <Keyboard className={className} />;
+    case 'glow':
+      return <Sparkles className={className} />;
+    case 'shadow':
+      return <Circle className={className} />;
+    case 'stroke':
     case 'color':
     default:
       return <Square className={className} />;

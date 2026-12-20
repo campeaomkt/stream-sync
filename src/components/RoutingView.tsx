@@ -30,6 +30,7 @@ interface RoutingViewProps {
   onUpdateChannel: (channelId: string, patch: Partial<AudioChannel>) => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
   onConnectMicChannel: (channel: AudioChannel) => void;
+  onConnectDesktopChannel: (channel: AudioChannel) => void;
   onOpenChannelFilters: (channel: AudioChannel) => void;
   onPlayChime: () => void;
   onToggleVirtualCam: () => void;
@@ -48,6 +49,7 @@ export const RoutingView: React.FC<RoutingViewProps> = ({
   onUpdateChannel,
   onUpdateSettings,
   onConnectMicChannel,
+  onConnectDesktopChannel,
   onOpenChannelFilters,
   onPlayChime,
   onToggleVirtualCam,
@@ -101,7 +103,7 @@ export const RoutingView: React.FC<RoutingViewProps> = ({
 
           <div className="space-y-1.5">
             <label htmlFor="virtual-sink-select" className="text-[11.5px] text-[#a1a9b8]">
-              Dispositivo de saída (ex: VB-CABLE Input, BlackHole)
+              Dispositivo de saída dedicado (interface, mixer ou fone)
             </label>
             <select
               id="virtual-sink-select"
@@ -121,7 +123,7 @@ export const RoutingView: React.FC<RoutingViewProps> = ({
                 .map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.label || `Saída ${d.deviceId.slice(0, 6)}`}
-                    {isLikelyVirtualCable(d.label) ? ' (Cabo Virtual)' : ''}
+                    {isLikelyVirtualCable(d.label) ? ' (Saída Virtual)' : ''}
                   </option>
                 ))}
             </select>
@@ -130,16 +132,16 @@ export const RoutingView: React.FC<RoutingViewProps> = ({
           {!supportsSinkId ? (
             <p className="flex items-start gap-1.5 text-[11px] text-[#f59e0b]">
               <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Este navegador não permite escolher a saída de áudio manualmente. Use Chrome ou Edge para rotear para VB-CABLE / BlackHole.
+              Este navegador não permite escolher a saída de áudio manualmente. Use Chrome ou Edge para selecionar o dispositivo de saída.
             </p>
           ) : virtualDevices.length > 0 ? (
             <p className="flex items-start gap-1.5 text-[11px] text-[#4ade80]">
               <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Cabo virtual detectado: {virtualDevices[0].label}. Selecione a entrada correspondente no Meet/Zoom.
+              Saída auxiliar detectada: {virtualDevices[0].label}.
             </p>
           ) : (
             <p className="text-[11px] text-[#8491a8]">
-              Nenhum cabo virtual detectado ainda. Você também pode usar <strong className="text-[#c2c8d4] font-medium">Compartilhar guia / janela</strong> ou instalar VB-CABLE (Windows) / BlackHole (macOS).
+              Sem instalar nenhum driver: no Meet, use <strong className="text-[#c2c8d4] font-medium">Apresentar guia → Também compartilhar áudio da guia</strong> para enviar todo o som mixado junto com o vídeo.
             </p>
           )}
         </section>
@@ -312,11 +314,23 @@ export const RoutingView: React.FC<RoutingViewProps> = ({
                             Ativar
                           </button>
                         )}
+                        {ch.kind === 'desktop_audio' &&
+                          (!isConnected ? (
+                            <button
+                              type="button"
+                              onClick={() => onConnectDesktopChannel(ch)}
+                              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#2563eb]/20 hover:bg-[#2563eb]/40 text-[#93c5fd] text-[10px] font-medium transition-colors"
+                            >
+                              Capturar
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-medium text-[#4ade80]">Ativo</span>
+                          ))}
                       </div>
                       <p className="text-[11px] text-[#6e7787] mt-0.5">
                         {ch.deviceLabel ||
                           (ch.kind === 'desktop_audio'
-                            ? 'Capturado ao compartilhar tela/aba'
+                            ? 'Clique em Capturar → Tela inteira + áudio do sistema (ou Mixagem Estéreo)'
                             : ch.kind === 'test_tone'
                             ? 'Oscilador senoidal 1 kHz'
                             : 'Microfone padrão')}

@@ -580,7 +580,7 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                 <SectionCard title="Dispositivos de áudio globais">
                   <FieldRow
                     label="Áudio do desktop"
-                    hint="Para apps externos (ex: timbres/VST), clique em Capturar agora → escolha Tela inteira e marque 'Compartilhar áudio do sistema' — ou selecione Mixagem Estéreo / CABLE Output na lista."
+                    hint="Para apps externos (ex: timbres/VST), clique em Capturar agora → escolha Tela inteira e marque 'Compartilhar áudio do sistema' — ou selecione Mixagem Estéreo na lista."
                   >
                     <div className="flex gap-1.5">
                       <select
@@ -691,10 +691,10 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                   </FieldRow>
                 </SectionCard>
 
-                <SectionCard title="Avançado (Monitoramento e Cabo Virtual)">
+                <SectionCard title="Avançado (Monitoramento e Saída A/V)">
                   <FieldRow
                     label="Dispositivo de monitoramento"
-                    hint="Selecione CABLE Input (VB-Audio) ou BlackHole para enviar o áudio mixado ao Meet/Zoom."
+                    hint="Escolha a saída de áudio dedicada (ex: fones ou interface USB) para monitorar ou enviar o barramento mixado."
                   >
                     <select
                       value={draft.virtualAudioOutputDeviceId}
@@ -713,7 +713,7 @@ export const ObsSettingsModal: React.FC<ObsSettingsModalProps> = ({
                         .map((d) => (
                           <option key={d.deviceId} value={d.deviceId}>
                             {d.label || `Saída ${d.deviceId.slice(0, 6)}`}
-                            {isLikelyVirtualCable(d.label) ? ' (Cabo Virtual)' : ''}
+                            {isLikelyVirtualCable(d.label) ? ' (Saída Virtual)' : ''}
                           </option>
                         ))}
                     </select>

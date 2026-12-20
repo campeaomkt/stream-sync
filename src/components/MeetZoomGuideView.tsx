@@ -59,58 +59,7 @@ export const MeetZoomGuideView: React.FC<MeetZoomGuideViewProps> = ({
         <article className="bg-[#12151b] border border-[#232833] rounded-md p-5 flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-[#60a5fa] font-medium">Método 1 · Mais completo</p>
-              <h2 className="text-base font-semibold text-[#eef0f4] mt-0.5">
-                Cabo de áudio virtual + Câmera Virtual A/V
-              </h2>
-            </div>
-            <Mic className="w-5 h-5 text-[#60a5fa] shrink-0" />
-          </div>
-
-          <ol className="space-y-3 text-xs text-[#c2c8d4] leading-relaxed">
-            <li className="flex gap-2.5">
-              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">01</span>
-              <span>
-                Instale um driver gratuito de áudio virtual: <strong className="text-white">VB-CABLE</strong> (Windows) ou <strong className="text-white">BlackHole 2ch</strong> (macOS).
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">02</span>
-              <span>
-                Na aba <strong className="text-white">Roteamento A/V</strong>, escolha <strong className="text-white">CABLE Input (VB-Audio)</strong> ou <strong className="text-white">BlackHole 2ch</strong> como destino do barramento.
-                <span className="block text-[#8491a8] mt-0.5">
-                  Atual: {settings.virtualAudioOutputLabel}
-                </span>
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">03</span>
-              <span>
-                No <strong className="text-white">Mixer de áudio</strong>, mantenha o botão azul <strong className="text-white">A/V Virtual</strong> ativo nos canais que deseja enviar (ex: Mic Principal, Interface e Áudio do Sistema).
-              </span>
-            </li>
-            <li className="flex gap-2.5">
-              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">04</span>
-              <span>
-                No Google Meet ou Zoom, selecione <strong className="text-white">CABLE Output</strong> / <strong className="text-white">BlackHole</strong> como microfone da chamada. Toda a mixagem do StreamSync chegará pronta e limpa.
-              </span>
-            </li>
-          </ol>
-
-          <button
-            type="button"
-            onClick={onGoToRouting}
-            className="mt-auto self-start flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#181c24] hover:bg-[#222834] border border-[#2a313f] text-xs font-medium text-[#e2e8f0] transition-colors"
-          >
-            Abrir Roteamento A/V
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </article>
-
-        <article className="bg-[#12151b] border border-[#232833] rounded-md p-5 flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs text-[#4ade80] font-medium">Método 2 · Sem instalar nada</p>
+              <p className="text-xs text-[#4ade80] font-medium">Método 1 · Sem instalar nada</p>
               <h2 className="text-base font-semibold text-[#eef0f4] mt-0.5">
                 Apresentar guia com áudio ou janela PiP
               </h2>
@@ -154,6 +103,57 @@ export const MeetZoomGuideView: React.FC<MeetZoomGuideViewProps> = ({
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </article>
+
+        <article className="bg-[#12151b] border border-[#232833] rounded-md p-5 flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs text-[#60a5fa] font-medium">Método 2 · Interface ou saída dedicada</p>
+              <h2 className="text-base font-semibold text-[#eef0f4] mt-0.5">
+                Roteamento direto no barramento A/V
+              </h2>
+            </div>
+            <Mic className="w-5 h-5 text-[#60a5fa] shrink-0" />
+          </div>
+
+          <ol className="space-y-3 text-xs text-[#c2c8d4] leading-relaxed">
+            <li className="flex gap-2.5">
+              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">01</span>
+              <span>
+                Na aba <strong className="text-white">Roteamento A/V</strong>, clique em <strong className="text-white">Ativar</strong> nos seus microfones / interface de áudio (ex: TEYUN, mesa USB) e em <strong className="text-white">Capturar</strong> no Áudio do desktop.
+              </span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">02</span>
+              <span>
+                Escolha o destino do barramento A/V (interface, saída com loopback nativo ou retorno dedicado).
+                <span className="block text-[#8491a8] mt-0.5">
+                  Atual: {settings.virtualAudioOutputLabel}
+                </span>
+              </span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">03</span>
+              <span>
+                No <strong className="text-white">Mixer de áudio</strong>, mantenha o botão azul <strong className="text-white">A/V Virtual</strong> ativo nos canais que deseja enviar juntos na aula.
+              </span>
+            </li>
+            <li className="flex gap-2.5">
+              <span className="font-mono text-[#60a5fa] font-semibold shrink-0">04</span>
+              <span>
+                Para capturar o som de um app externo (timbres/VST) pelo navegador, escolha <strong className="text-white">Tela inteira</strong> com áudio do sistema ou ative a <strong className="text-white">Mixagem Estéreo</strong> do Windows.
+              </span>
+            </li>
+          </ol>
+
+          <button
+            type="button"
+            onClick={onGoToRouting}
+            className="mt-auto self-start flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#181c24] hover:bg-[#222834] border border-[#2a313f] text-xs font-medium text-[#e2e8f0] transition-colors"
+          >
+            Abrir Roteamento A/V
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </article>
       </div>
 
       {/* Checklist per platform */}
@@ -165,7 +165,7 @@ export const MeetZoomGuideView: React.FC<MeetZoomGuideViewProps> = ({
           {[
             {
               title: 'Google Meet',
-              desc: 'Use "CABLE Output" no microfone e desative o cancelamento de ruído nativo do Meet se usar música ou teclado.',
+              desc: 'Apresente a guia do StreamSync marcando "Também compartilhar áudio da guia" e desative o cancelamento de ruído nativo se usar música ou teclado.',
             },
             {
               title: 'Zoom',

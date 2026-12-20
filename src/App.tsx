@@ -1653,6 +1653,7 @@ export default function App() {
           onUpdateChannel={handleUpdateChannel}
           onUpdateSettings={handleUpdateSettings}
           onConnectMicChannel={(ch) => void connectMicChannel(ch)}
+          onConnectDesktopChannel={(ch) => void handleCaptureDesktopAudio(ch.id)}
           onOpenChannelFilters={(ch) => setEditingFilterChannelId(ch.id)}
           onPlayChime={() => {
             audioEngineRef.current?.playChimeToVirtualBus();
